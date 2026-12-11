@@ -21,7 +21,7 @@ import {
  */
 export function createAiRouter(cfg: Config, pipeline: Pipeline, claude: ClaudeService | null): express.Router {
   const r = express.Router();
-  r.use(localOnlyWithoutToken(cfg), rateLimit(cfg.aiRateLimitPerMinute, "AI requests"));
+  r.use(localOnlyWithoutToken(cfg));
 
   const svc = () => {
     if (!claude?.configured) throw new ClaudeNotConfiguredError();
@@ -37,6 +37,9 @@ export function createAiRouter(cfg: Config, pipeline: Pipeline, claude: ClaudeSe
   r.get("/status", (_req, res) => {
     res.json({ configured: Boolean(claude?.configured), model: cfg.anthropicModel });
   });
+
+  // Everything below calls Claude (costs money), so it counts toward the AI rate limit; /status above doesn't.
+  r.use(rateLimit(cfg.aiRateLimitPerMinute, "AI requests"));
 
   // ---- stateless: pass lead data in, get JSON back ----
   r.post("/analyze-lead", handle((req) => svc().analyzeLead(AnalyzeLeadInput.parse(req.body))));

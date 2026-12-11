@@ -221,3 +221,62 @@ test("AI endpoints: 503 without a key, 401 without the token, 429 when over the 
     await locked.close();
   }
 });
+
+// ---------------------------------------------------------------- audit batch 1 regressions
+
+test("audit C1: an over-long analysis is clipped so it can be fed back into email generation", async () => {
+  const long = "x".repeat(5000);
+  const calls: Record<string, unknown>[] = [];
+  const usage: { operation: string; inputTokens: number }[] = [];
+  const client = {
+    beta: {
+      messages: {
+        parse: async (params: Record<string, unknown>) => {
+          calls.push(params);
+          const user = String((params.messages as { content: string }[])[0].content);
+          const format = (params.output_config as { format: { parse: (s: string) => unknown } }).format;
+          const out = user.includes("Analyze this lead")
+            ? { ...ANALYSIS, summary: long, painPoints: Array(12).fill(long), recommendedOffer: long, reasonForContacting: long }
+            : { subject: "s", body: "b" };
+          return { stop_reason: "end_turn", parsed_output: format.parse(JSON.stringify(out)), content: [], model: "claude-opus-5-5", usage: { input_tokens: 1200, output_tokens: 300 } };
+        },
+      },
+    },
+  } as unknown as ClaudeClient;
+  const svc = new ClaudeService({ client, agency, onUsage: (u) => usage.push(u) });
+  const a = await svc.analyzeLead(lead);
+  assert.ok(a.summary.length <= 2000 && a.recommendedOffer.length <= 1000 && a.reasonForContacting.length <= 1000);
+  assert.equal(a.painPoints.length, 8);
+  assert.ok(a.painPoints.every((p) => p.length <= 500));
+  // Round trip: the stored analysis is valid input for the next call.
+  assert.deepEqual(await svc.generateColdEmail({ lead, analysis: a }), { subject: "s", body: "b" });
+  assert.deepEqual(usage.map((u) => [u.operation, u.inputTokens]), [["analyzeLead", 1200], ["generateColdEmail", 1200]]);
+  assert.match(String(calls[1].system), /who is writing/);
+});
+
+test("audit C2: leadToInput clips scraped fields to the schema limits", async () => {
+  const { leadToInput } = await import("../src/ai/personalize.js");
+  const s = await serve(new ClaudeService({ client: fakeClient(canned).client, agency }));
+  try {
+    const { lead: l } = s.crm.upsertBusiness({ businessName: "B".repeat(300), website: "https://x.com/" + "p".repeat(800), source: "t", sourceId: "z" });
+    s.crm.updateLead(l.id, { contactName: "N".repeat(400) });
+    const input = leadToInput(s.crm.getLead(l.id)!);
+    assert.equal(input.businessName.length, 200);
+    assert.equal(input.website?.length, 500);
+    assert.equal(input.contactName.length, 120);
+    assert.equal((await s.call(`/api/ai/leads/${l.id}/email`, {})).status, 200);
+  } finally {
+    await s.close();
+  }
+});
+
+test("audit C4: /api/ai/status doesn't count toward the AI rate limit", async () => {
+  const s = await serve(new ClaudeService({ client: fakeClient(canned).client, agency }), { aiRateLimitPerMinute: 1 });
+  try {
+    for (let i = 0; i < 5; i++) assert.equal((await s.call("/api/ai/status")).status, 200);
+    assert.equal((await s.call("/api/ai/analyze-lead", lead)).status, 200);
+    assert.equal((await s.call("/api/ai/analyze-lead", lead)).status, 429);
+  } finally {
+    await s.close();
+  }
+});

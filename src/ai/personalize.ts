@@ -37,18 +37,23 @@ export function createClaudeService(cfg: Config): ClaudeService {
   });
 }
 
-/** Build the Claude input for a CRM lead from what we've stored about it. */
+/**
+ * Build the Claude input for a CRM lead from what we've stored about it. Scraped
+ * values are clipped to the input schema's limits, so an unusually long scraped
+ * field can't turn into a confusing "invalid request" error.
+ */
 export function leadToInput(lead: Lead, overrides: Partial<AnalyzeLeadInput> = {}): AnalyzeLeadInput & { contactName: string } {
-  const issues = (lead.audit?.findings ?? []).map((f) => f.detail);
+  const c = (v: string | null | undefined, n: number) => (v ?? "").trim().slice(0, n);
+  const issues = (lead.audit?.findings ?? []).map((f) => c(f.detail, 500)).slice(0, 40);
   return {
-    businessName: lead.businessName,
-    website: lead.website ?? "",
-    industry: lead.industry ?? "",
-    city: lead.city ?? "",
-    description: lead.description ?? "",
+    businessName: c(lead.businessName, 200) || "Unknown business",
+    website: c(lead.website, 500),
+    industry: c(lead.industry, 120),
+    city: c(lead.city, 120),
+    description: c(lead.description, 4000),
     knownWebsiteIssues: issues,
-    notes: lead.notes ?? "",
-    contactName: lead.contactName ?? "",
+    notes: c(lead.notes, 4000),
+    contactName: c(lead.contactName, 120),
     ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined)),
   };
 }

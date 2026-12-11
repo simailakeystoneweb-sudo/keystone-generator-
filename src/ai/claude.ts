@@ -66,16 +66,20 @@ export interface LeadAnalysis {
   reasonForContacting: string;
 }
 
+/** Length caps shared by analyzeLead's output and LeadAnalysisInput, so a stored analysis always round-trips. */
+export const ANALYSIS_LIMITS = { summary: 2000, painPoint: 500, painPoints: 8, offer: 1000, reason: 1000 } as const;
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+
 /** A previously returned analysis, sent back by a client as context (strictly validated, length-capped). */
 const LeadAnalysisInput = z.object({
   leadScore: z.number().min(0).max(100),
   websiteScore: z.number().min(0).max(100),
   quality: z.enum(["LOW", "MEDIUM", "HIGH"]),
-  summary: z.string().max(2000),
-  painPoints: z.array(z.string().max(500)).max(10),
-  recommendedOffer: z.string().max(1000),
+  summary: z.string().max(ANALYSIS_LIMITS.summary),
+  painPoints: z.array(z.string().max(ANALYSIS_LIMITS.painPoint)).max(ANALYSIS_LIMITS.painPoints),
+  recommendedOffer: z.string().max(ANALYSIS_LIMITS.offer),
   recommendedChannel: z.enum(["EMAIL", "SMS", "BOTH"]),
-  reasonForContacting: z.string().max(1000),
+  reasonForContacting: z.string().max(ANALYSIS_LIMITS.reason),
 });
 
 export const ColdEmail = z.object({
@@ -167,7 +171,8 @@ function agencyBlock(a: AgencyProfile): string {
 }
 
 const EMAIL_STYLE = `Write as {agency}. Tone: professional, friendly, confident, short, personalized, not spammy, not overly formal.
-- Open with one specific, verifiable observation about their business or website. Never fake familiarity ("I was just on your site and loved…") unless it's backed by the data.
+- Say honestly who is writing (sender name and agency) and why, within the first two sentences.
+- Include one specific, verifiable observation about their business or website. Never fake familiarity ("I was just on your site and loved…") unless it's backed by the data.
 - Connect it to an outcome they care about (more calls, more bookings, fewer customers lost to competitors).
 - One low-friction call to action (a 15-minute call or a free mockup). Include the booking link only if one is provided.
 - Use the contact's first name if known, otherwise the business name. 60-120 words.
@@ -234,6 +239,16 @@ export interface ClaudeClient {
   beta: { messages: { parse: Anthropic["beta"]["messages"]["parse"] } };
 }
 
+/** Token usage of one Claude call, reported for cost tracking. */
+export interface ClaudeUsage {
+  operation: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
 export interface ClaudeServiceOptions {
   apiKey?: string;
   model?: string;
@@ -242,6 +257,8 @@ export interface ClaudeServiceOptions {
   /** Inject a client (tests); otherwise one is built from apiKey. */
   client?: ClaudeClient;
   timeoutMs?: number;
+  /** Called after every successful API response (including refusals), for usage/cost tracking. */
+  onUsage?: (u: ClaudeUsage) => void;
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? n : 0)));
@@ -251,8 +268,10 @@ export class ClaudeService {
   private model: string;
   private effort: Effort;
   private agency: AgencyProfile;
+  private onUsage: ((u: ClaudeUsage) => void) | undefined;
 
   constructor(opts: ClaudeServiceOptions) {
+    this.onUsage = opts.onUsage;
     this.model = opts.model ?? "claude-opus-5-5";
     this.effort = opts.effort ?? "medium";
     this.agency = opts.agency;
@@ -269,6 +288,7 @@ export class ClaudeService {
   async analyzeLead(input: AnalyzeLeadInput): Promise<LeadAnalysis> {
     const lead = ContactInput.parse(input);
     const out = await this.call(LeadAnalysisOutput, {
+      operation: "analyzeLead",
       effort: this.effort,
       system: [
         `You are a sales strategist at ${this.agency.agencyName}, a web agency that helps local businesses get more customers online.`,
@@ -286,11 +306,15 @@ export class ClaudeService {
       websiteScore: clamp(out.websiteScore),
       // Derived from the score so the two can never disagree.
       quality: leadScore >= 70 ? "HIGH" : leadScore >= 40 ? "MEDIUM" : "LOW",
-      summary: out.summary.trim(),
-      painPoints: out.painPoints.map((p) => p.trim()).filter(Boolean).slice(0, 8),
-      recommendedOffer: out.recommendedOffer.trim(),
+      // Clipped to LeadAnalysisInput's limits so this analysis can be passed back in later.
+      summary: clip(out.summary.trim(), ANALYSIS_LIMITS.summary),
+      painPoints: out.painPoints
+        .map((p) => clip(p.trim(), ANALYSIS_LIMITS.painPoint))
+        .filter(Boolean)
+        .slice(0, ANALYSIS_LIMITS.painPoints),
+      recommendedOffer: clip(out.recommendedOffer.trim(), ANALYSIS_LIMITS.offer),
       recommendedChannel: pick(CHANNELS, out.recommendedChannel, "EMAIL"),
-      reasonForContacting: out.reasonForContacting.trim(),
+      reasonForContacting: clip(out.reasonForContacting.trim(), ANALYSIS_LIMITS.reason),
     };
   }
 
@@ -298,6 +322,7 @@ export class ClaudeService {
   async generateColdEmail(input: GenerateMessageInput): Promise<ColdEmail> {
     const { lead, analysis } = GenerateMessageInput.parse(input);
     const out = await this.call(ColdEmail, {
+      operation: "generateColdEmail",
       effort: "medium",
       system: [EMAIL_STYLE.replace("{agency}", this.agency.agencyName), agencyBlock(this.agency), UNTRUSTED].join("\n\n"),
       user: `${leadBlock(lead)}\n${analysisBlock(analysis)}\n\nWrite the first cold email to this business.`,
@@ -309,6 +334,7 @@ export class ClaudeService {
   async generateColdSMS(input: GenerateMessageInput): Promise<ColdSms> {
     const { lead, analysis } = GenerateMessageInput.parse(input);
     const out = await this.call(ColdSms, {
+      operation: "generateColdSMS",
       effort: "low",
       system: [SMS_STYLE.replace("{agency}", this.agency.agencyName), agencyBlock(this.agency), UNTRUSTED].join("\n\n"),
       user: `${leadBlock(lead)}\n${analysisBlock(analysis)}\n\nWrite the first text message to this business.`,
@@ -338,10 +364,10 @@ export class ClaudeService {
       f.daysSinceLastMessage !== undefined ? `Days since last message: ${f.daysSinceLastMessage}\n` : ""
     }\nWrite follow-up #${f.followUpNumber} as ${f.channel === "EMAIL" ? "an email" : "a text message"}.`;
     if (f.channel === "EMAIL") {
-      const out = await this.call(ColdEmail, { effort: "medium", system, user });
+      const out = await this.call(ColdEmail, { operation: "generateFollowUp", effort: "medium", system, user });
       return { channel: "EMAIL", subject: out.subject.trim(), body: out.body.trim() };
     }
-    const out = await this.call(ColdSms, { effort: "low", system, user });
+    const out = await this.call(ColdSms, { operation: "generateFollowUp", effort: "low", system, user });
     return { channel: "SMS", message: out.message.trim() };
   }
 
@@ -349,6 +375,7 @@ export class ClaudeService {
   async classifyReply(input: ClassifyReplyInput): Promise<ReplyClassification> {
     const r = ClassifyReplyInput.parse(input);
     const out = await this.call(ReplyClassificationOutput, {
+      operation: "classifyReply",
       effort: "low",
       system: [
         `You triage replies to cold outreach sent by ${this.agency.agencyName}.`,
@@ -378,7 +405,7 @@ export class ClaudeService {
     };
   }
 
-  private async call<T extends z.ZodType>(schema: T, req: { effort: Effort; system: string; user: string }): Promise<z.output<T>> {
+  private async call<T extends z.ZodType>(schema: T, req: { operation: string; effort: Effort; system: string; user: string }): Promise<z.output<T>> {
     if (!this.client) throw new ClaudeNotConfiguredError();
     let res;
     try {
@@ -398,9 +425,28 @@ export class ClaudeService {
       // Anything else (invalid JSON, schema mismatch) means the output was unusable.
       throw new ClaudeOutputError(`Claude returned an unreadable response; try again. (${err instanceof Error ? err.message.slice(0, 200) : "parse error"})`);
     }
+    this.reportUsage(req.operation, res);
     if (res.stop_reason === "refusal") throw new ClaudeOutputError("Claude declined this request.");
     if (res.stop_reason === "max_tokens") throw new ClaudeOutputError("Claude's response was cut off; try again.");
     if (res.parsed_output == null) throw new ClaudeOutputError("Claude returned an unreadable response; try again.");
     return res.parsed_output as z.output<T>;
+  }
+
+  private reportUsage(operation: string, res: { model?: string; usage?: unknown }): void {
+    if (!this.onUsage) return;
+    const u = (res.usage ?? {}) as Record<string, unknown>;
+    const n = (k: string) => (typeof u[k] === "number" ? (u[k] as number) : 0);
+    try {
+      this.onUsage({
+        operation,
+        model: res.model ?? this.model,
+        inputTokens: n("input_tokens"),
+        outputTokens: n("output_tokens"),
+        cacheReadTokens: n("cache_read_input_tokens"),
+        cacheWriteTokens: n("cache_creation_input_tokens"),
+      });
+    } catch {
+      /* usage tracking must never break a request */
+    }
   }
 }
