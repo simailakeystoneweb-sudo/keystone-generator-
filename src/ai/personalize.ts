@@ -2,6 +2,7 @@ import type { Config } from "../config.js";
 import type { Lead } from "../types.js";
 import {
   ClaudeService,
+  type ClaudeUsage,
   type AnalyzeLeadInput,
   type LeadAnalysis,
   type ReplyClassification,
@@ -22,8 +23,9 @@ export interface Personalizer {
   classifyReply(lead: Lead, reply: string, channel: "email" | "sms"): Promise<ReplyClassification>;
 }
 
-export function createClaudeService(cfg: Config): ClaudeService {
+export function createClaudeService(cfg: Config, onUsage?: (u: ClaudeUsage) => void): ClaudeService {
   return new ClaudeService({
+    onUsage,
     apiKey: process.env.ANTHROPIC_API_KEY || undefined,
     model: cfg.anthropicModel,
     effort: cfg.anthropicEffort,

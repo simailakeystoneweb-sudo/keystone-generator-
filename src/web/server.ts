@@ -5,6 +5,7 @@ import path from "node:path";
 import type { Config } from "../config.js";
 import type { Pipeline } from "../pipeline.js";
 import type { ClaudeService } from "../ai/claude.js";
+import type { CampaignManager } from "../campaigns/manager.js";
 import { createAiRouter } from "./aiRoutes.js";
 import { createSendRouter } from "./sendRoutes.js";
 import { apiGuard, requireToken } from "./security.js";
@@ -19,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 /** Log (never throw from) background reply classification started by a webhook. */
 const background = (what: string, p: Promise<unknown>) => p.catch((err) => console.error(`[${what}]`, err));
 
-export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService | null = null): express.Express {
+export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService | null = null, campaigns: CampaignManager | null = null): express.Express {
   const app = express();
   const crm = pipeline.crm;
   // Only trust X-Forwarded-* when explicitly behind a proxy; otherwise clients could spoof their IP.

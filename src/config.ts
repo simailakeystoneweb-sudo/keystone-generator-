@@ -90,6 +90,21 @@ export interface Config {
   smsQuietHoursEnd: number;
 
   rules: RulesConfig;
+
+  /** Where the database, leads.csv, preview sites and screenshots live (gitignored). */
+  dataDir: string;
+  campaigns: CampaignDefaults;
+}
+
+export interface CampaignDefaults {
+  /** Leads scoring at least this (out of 100) are qualified. */
+  qualifyScore: number;
+  /** A reachable site with this many website-improvement points or fewer (of 30) counts as "already strong" and is excluded. */
+  strongSiteMaxPoints: number;
+  targetCount: number;
+  radiusMiles: number;
+  maxSearchRequests: number;
+  maxCostUsd: number;
 }
 
 export interface RulesConfig {
@@ -115,8 +130,18 @@ export interface RulesConfig {
 }
 
 export function loadConfig(): Config {
+  const dataDir = str("DATA_DIR", "data");
   return {
-    dbPath: str("DB_PATH", "keystone.db"),
+    dataDir,
+    campaigns: {
+      qualifyScore: num("QUALIFY_SCORE", 70),
+      strongSiteMaxPoints: num("STRONG_SITE_MAX_POINTS", 6),
+      targetCount: num("CAMPAIGN_TARGET", 20),
+      radiusMiles: num("CAMPAIGN_RADIUS_MILES", 25),
+      maxSearchRequests: num("CAMPAIGN_MAX_SEARCHES", 60),
+      maxCostUsd: num("CAMPAIGN_MAX_COST_USD", 15),
+    },
+    dbPath: str("DB_PATH", `${dataDir}/keystone.db`),
     publicBaseUrl: str("PUBLIC_BASE_URL", "http://localhost:3000").replace(/\/$/, ""),
     port: num("PORT", 3000),
     host: str("HOST", "127.0.0.1"),

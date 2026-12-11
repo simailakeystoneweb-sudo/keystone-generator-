@@ -86,6 +86,73 @@ export interface LeadAnalysisRecord {
   analyzedAt?: string;
 }
 
+export interface LeadReview {
+  firstName: string;
+  rating: number | null;
+  text: string;
+  publishTime: string | null;
+}
+
+export interface LeadPhoto {
+  name: string;
+  widthPx: number | null;
+  heightPx: number | null;
+  attributions: { displayName: string; uri: string | null }[];
+}
+
+export interface LeadScoreBreakdown {
+  total: number;
+  websiteOpportunity: number;
+  purchasingAbility: number;
+  activityReputation: number;
+  contactAvailability: number;
+  recurringPotential: number;
+  reasons: string[];
+}
+
+export interface LeadPrice {
+  tier: "BASIC" | "PROFESSIONAL" | "ADVANCED";
+  label: string;
+  low: number;
+  high: number;
+  monthlyLow: number;
+  monthlyHigh: number;
+  estimate: number;
+  monthlyEstimate: number;
+  rationale: string;
+}
+
+export interface Campaign {
+  id: number;
+  name: string;
+  centerLabel: string;
+  centerLat: number | null;
+  centerLng: number | null;
+  radiusMiles: number;
+  areas: string[];
+  industries: string[];
+  targetCount: number;
+  maxSearchRequests: number;
+  maxCostUsd: number;
+  qualifyScore: number;
+  status: "DRAFT" | "RUNNING" | "DONE" | "STOPPED" | "FAILED";
+  stats: CampaignStats;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignStats {
+  searches: number;
+  found: number;
+  duplicates: number;
+  excluded: Record<string, number>;
+  belowThreshold: number;
+  qualified: number;
+  costUsd: number;
+  log: string[];
+}
+
 export interface WebsiteFinding {
   kind: "problem" | "opportunity";
   code: string;
@@ -151,6 +218,41 @@ export interface Lead {
   sequencePaused: boolean;
   lastReplyClassification: ReplyClassificationRecord | null;
   notes: string | null;
+
+  // ---------- campaign / lead-generator fields ----------
+  /** Industry key (hvac, plumbing, roofing, landscaping, general_contractor, auto_detailing, electrical). */
+  category: string | null;
+  googleMapsUrl: string | null;
+  lat: number | null;
+  lng: number | null;
+  /** Distance from the campaign centre, miles. */
+  distanceMiles: number | null;
+  hours: string[] | null;
+  /** Up to 5 real Google reviews (verbatim). */
+  reviews: LeadReview[] | null;
+  /** Google listing photos (resource names + required attributions). */
+  photos: LeadPhoto[] | null;
+  /** 100-point qualification score. */
+  leadScore: number | null;
+  scoreBreakdown: LeadScoreBreakdown | null;
+  qualification: "QUALIFIED" | "BELOW_THRESHOLD" | "EXCLUDED" | null;
+  exclusionReason: string | null;
+  price: LeadPrice | null;
+  contactFormUrl: string | null;
+  contactFormCaptcha: boolean;
+  /** The business's site says no solicitation: never contact (rule 3). */
+  noSolicitation: boolean;
+  /** No automatable channel (CAPTCHA, no form, no email): contact by hand. */
+  sendByHand: boolean;
+  previewUrl: string | null;
+  previewPath: string | null;
+  previewStatus: "GENERATED" | "DEPLOYED" | "FAILED" | null;
+  previewUpdatedAt: string | null;
+  followUpAt: string | null;
+  /** Agreed project price and monthly maintenance once won. */
+  dealValue: number | null;
+  monthlyValue: number | null;
+  slug: string | null;
   createdAt: string;
   updatedAt: string;
 }

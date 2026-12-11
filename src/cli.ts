@@ -9,6 +9,9 @@ import { createSmsSender } from "./services/sms/index.js";
 import { importCsv } from "./leads/finder.js";
 import { Pipeline } from "./pipeline.js";
 import { createApp } from "./web/server.js";
+import { CampaignManager } from "./campaigns/manager.js";
+import { PlacesClient } from "./campaigns/places.js";
+import { claudeCost, loadPriceTable, type PriceTable } from "./campaigns/usage.js";
 
 const HELP = `keystone — lead generation & outreach pipeline
 
@@ -22,6 +25,8 @@ Usage: keystone <command> [options]
   approve --id N [--sms-consent]                      Approve a lead's draft
   reject --id N [--reason text]                       Reject a lead's draft
   send [--id N]                                       Send everything approved & due (respecting rules)
+  campaign --city "Eastvale, CA" [--radius 25] [--areas "Corona,Norco"] [--industries hvac,plumbing] [--target 20] [--max-searches 60] [--max-cost 15]
+                                                      Find, filter and score businesses (Google Places, 100-point score)
   run [--industry X --city Y] [--no-send]             Run every stage end to end
   stage --id N --to <interested|booked|closed|lost>   Move a lead manually
   leads [--status S]                                  List leads
@@ -30,11 +35,38 @@ Usage: keystone <command> [options]
 
 Set DRY_RUN=false to actually send. See .env.example for configuration.`;
 
-function build(cfg: Config): { pipeline: Pipeline; claude: ClaudeService | null } {
+export interface AppContext {
+  cfg: Config;
+  crm: CRM;
+  pipeline: Pipeline;
+  claude: ClaudeService | null;
+  campaigns: CampaignManager;
+  places: PlacesClient | null;
+  prices: PriceTable;
+}
+
+/** Wire everything once. API keys stay in this process; usage of every paid API is recorded with its estimated cost. */
+export function build(cfg: Config): AppContext {
   const crm = new CRM(cfg.dbPath);
-  // The Claude client lives only in this server process; the key never leaves it.
-  const svc = createClaudeService(cfg);
+  const prices = loadPriceTable();
+  const svc = createClaudeService(cfg, (u) =>
+    crm.recordUsage({
+      provider: "ANTHROPIC",
+      operation: u.operation,
+      inputTokens: u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens,
+      outputTokens: u.outputTokens,
+      costUsd: claudeCost(prices, u.model, u),
+      meta: { model: u.model },
+    }),
+  );
   const claude = svc.configured ? svc : null;
+  const places = cfg.googlePlacesApiKey
+    ? new PlacesClient({
+        apiKey: cfg.googlePlacesApiKey,
+        prices: { textSearch: prices.placesTextSearch, details: prices.placesDetails, photo: prices.placesPhoto },
+        onUsage: (e) => crm.recordUsage(e),
+      })
+    : null;
   const pipeline = new Pipeline({
     cfg,
     crm,
@@ -42,8 +74,10 @@ function build(cfg: Config): { pipeline: Pipeline; claude: ClaudeService | null 
     personalizer: claude ? new ClaudePersonalizer(claude) : null,
     email: createEmailSender(cfg),
     sms: createSmsSender(cfg),
+    prices,
   });
-  return { pipeline, claude };
+  const campaigns = new CampaignManager(crm, cfg, places);
+  return { cfg, crm, pipeline, claude, campaigns, places, prices };
 }
 
 async function main() {
@@ -65,11 +99,19 @@ async function main() {
       "sms-consent": { type: "boolean" },
       "no-send": { type: "boolean" },
       "send-every": { type: "string" },
+      radius: { type: "string" },
+      areas: { type: "string" },
+      industries: { type: "string" },
+      target: { type: "string" },
+      "max-searches": { type: "string" },
+      "max-cost": { type: "string" },
+      name: { type: "string" },
     },
   });
   if (!cmd || cmd === "help" || cmd === "--help") return console.log(HELP);
 
-  const { pipeline: p, claude } = build(cfg);
+  const ctx = build(cfg);
+  const { pipeline: p, claude } = ctx;
   const id = values.id ? Number(values.id) : undefined;
   const print = (x: unknown) => console.log(typeof x === "string" ? x : JSON.stringify(x, null, 2));
 
@@ -138,13 +180,37 @@ async function main() {
         print(`#${l.id}\t${l.status}\t${l.score ?? "-"}\t${l.businessName}\t${l.email ?? ""}\t${l.phone ?? ""}`);
       }
       break;
+    case "campaign": {
+      if (!values.city) throw new Error('--city is required, e.g. --city "Eastvale, CA"');
+      if (!ctx.campaigns.configured) throw new Error("GOOGLE_PLACES_API_KEY is not set in .env");
+      const list = (v?: string) => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
+      const c = ctx.campaigns.create({
+        name: values.name,
+        centerLabel: values.city,
+        radiusMiles: values.radius ? Number(values.radius) : undefined,
+        areas: list(values.areas),
+        industries: list(values.industries),
+        targetCount: values.target ? Number(values.target) : undefined,
+        maxSearchRequests: values["max-searches"] ? Number(values["max-searches"]) : undefined,
+        maxCostUsd: values["max-cost"] ? Number(values["max-cost"]) : undefined,
+      });
+      print(`Campaign #${c.id} "${c.name}": up to ${c.maxSearchRequests} searches / $${c.maxCostUsd} budget, target ${c.targetCount} qualified (score >= ${c.qualifyScore})`);
+      const done = await ctx.campaigns.runNow(c.id);
+      for (const line of done.stats.log) print(line);
+      print("Qualified leads:");
+      for (const l of ctx.crm.leadsForCampaign(c.id).filter((x) => x.qualification === "QUALIFIED")) {
+        print([`#${l.id}`, `${l.leadScore}/100`, l.businessName, l.city ?? "", l.website ?? "no site", l.price ? `$${l.price.low}-${l.price.high}` : ""].join("\t"));
+      }
+      print(`Estimated API cost: $${done.stats.costUsd.toFixed(2)}`);
+      break;
+    }
     case "stats":
       print(p.crm.stats());
       break;
     case "serve": {
       const localOnly = ["127.0.0.1", "localhost", "::1"].includes(cfg.host);
       if (!localOnly && !cfg.dashboardToken) throw new Error(`HOST=${cfg.host} exposes the dashboard to your network; set DASHBOARD_TOKEN first.`);
-      const app = createApp(cfg, p, claude);
+      const app = createApp(cfg, p, claude, ctx.campaigns);
       app.listen(cfg.port, cfg.host, () => {
         print(`Dashboard: http://localhost:${cfg.port} (listening on ${cfg.host})  (public: ${cfg.publicBaseUrl})${cfg.dryRun ? "  [DRY RUN]" : ""}`);
         print(claude ? `Claude: ${cfg.anthropicModel}` : "Claude: not configured (set ANTHROPIC_API_KEY) — AI buttons will be disabled.");

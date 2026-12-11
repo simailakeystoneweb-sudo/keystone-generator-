@@ -11,6 +11,10 @@ const lead = (over: Partial<Lead> = {}): Lead => ({
   audit: null, analysis: null, description: null, score: 80, status: "drafted", smsConsent: false,
   emailOptOut: false, smsOptOut: false, doNotContact: false, emailStatus: null, smsStatus: null, lastContactedAt: null,
   replied: false, sequencePaused: false, lastReplyClassification: null, notes: null, createdAt: "", updatedAt: "",
+  category: null, googleMapsUrl: null, lat: null, lng: null, distanceMiles: null, hours: null, reviews: null, photos: null,
+  leadScore: null, scoreBreakdown: null, qualification: null, exclusionReason: null, price: null, contactFormUrl: null,
+  contactFormCaptcha: false, noSolicitation: false, sendByHand: false, previewUrl: null, previewPath: null, previewStatus: null,
+  previewUpdatedAt: null, followUpAt: null, dealValue: null, monthlyValue: null, slug: null,
   ...over,
 });
 const none = () => false;

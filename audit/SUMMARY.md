@@ -1,6 +1,6 @@
 # Audit summary
 
-All four batches are complete. **14 findings, all fixed**, each with a regression test (`npm test`, tests named
+All four batches are complete. **16 findings, all fixed**, each with a regression test (`npm test`, tests named
 `audit <ID>: …`).
 
 | ID | Sev. | Area | One line |

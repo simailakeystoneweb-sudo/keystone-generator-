@@ -1,5 +1,10 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { UsageEvent } from "../campaigns/usage.js";
 import type {
+  Campaign,
+  CampaignStats,
   CommChannel,
   CommProvider,
   CommStatus,
@@ -16,7 +21,7 @@ import type {
 } from "../types.js";
 import { PIPELINE } from "../types.js";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS leads (
@@ -64,7 +69,7 @@ CREATE TABLE IF NOT EXISTS communications (
   draft_id INTEGER REFERENCES drafts(id),
   campaign_id TEXT,
   direction TEXT NOT NULL CHECK (direction IN ('OUTBOUND','INBOUND')),
-  channel TEXT NOT NULL CHECK (channel IN ('EMAIL','SMS')),
+  channel TEXT NOT NULL CHECK (channel IN ('EMAIL','SMS','FORM')),
   provider TEXT NOT NULL,
   provider_message_id TEXT,
   idempotency_key TEXT,
@@ -92,6 +97,50 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_lead_idx ON events(lead_id);
 
+CREATE TABLE IF NOT EXISTS campaigns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  center_label TEXT NOT NULL,
+  center_lat REAL,
+  center_lng REAL,
+  radius_miles REAL NOT NULL,
+  areas_json TEXT NOT NULL DEFAULT '[]',
+  industries_json TEXT NOT NULL DEFAULT '[]',
+  target_count INTEGER NOT NULL,
+  max_search_requests INTEGER NOT NULL,
+  max_cost_usd REAL NOT NULL,
+  qualify_score INTEGER NOT NULL DEFAULT 70,
+  status TEXT NOT NULL DEFAULT 'DRAFT',
+  stats_json TEXT NOT NULL DEFAULT '{}',
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS campaign_leads (
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (campaign_id, lead_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_leads_lead_idx ON campaign_leads(lead_id);
+
+CREATE TABLE IF NOT EXISTS api_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  units REAL NOT NULL DEFAULT 1,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  campaign_id INTEGER,
+  lead_id INTEGER,
+  meta_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS api_usage_campaign_idx ON api_usage(campaign_id);
+CREATE INDEX IF NOT EXISTS api_usage_created_idx ON api_usage(created_at);
+
 CREATE TABLE IF NOT EXISTS suppressions (
   value TEXT PRIMARY KEY,
   reason TEXT NOT NULL,
@@ -100,6 +149,8 @@ CREATE TABLE IF NOT EXISTS suppressions (
 `;
 
 type Row = Record<string, unknown>;
+
+const json = <T>(v: unknown): T | null => (v ? (JSON.parse(String(v)) as T) : null);
 
 function rowToLead(r: Row): Lead {
   return {
@@ -134,6 +185,31 @@ function rowToLead(r: Row): Lead {
       ? (JSON.parse(String(r.last_reply_classification_json)) as ReplyClassificationRecord)
       : null,
     notes: (r.notes as string) ?? null,
+    category: (r.category as string) ?? null,
+    googleMapsUrl: (r.google_maps_url as string) ?? null,
+    lat: r.lat == null ? null : Number(r.lat),
+    lng: r.lng == null ? null : Number(r.lng),
+    distanceMiles: r.distance_miles == null ? null : Number(r.distance_miles),
+    hours: json(r.hours_json),
+    reviews: json(r.reviews_json),
+    photos: json(r.photos_json),
+    leadScore: r.lead_score == null ? null : Number(r.lead_score),
+    scoreBreakdown: json(r.score_breakdown_json),
+    qualification: (r.qualification as Lead["qualification"]) ?? null,
+    exclusionReason: (r.exclusion_reason as string) ?? null,
+    price: json(r.price_json),
+    contactFormUrl: (r.contact_form_url as string) ?? null,
+    contactFormCaptcha: Boolean(r.contact_form_captcha),
+    noSolicitation: Boolean(r.no_solicitation),
+    sendByHand: Boolean(r.send_by_hand),
+    previewUrl: (r.preview_url as string) ?? null,
+    previewPath: (r.preview_path as string) ?? null,
+    previewStatus: (r.preview_status as Lead["previewStatus"]) ?? null,
+    previewUpdatedAt: (r.preview_updated_at as string) ?? null,
+    followUpAt: (r.follow_up_at as string) ?? null,
+    dealValue: r.deal_value == null ? null : Number(r.deal_value),
+    monthlyValue: r.monthly_value == null ? null : Number(r.monthly_value),
+    slug: (r.slug as string) ?? null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
@@ -200,6 +276,33 @@ export interface NewCommunication {
   sentAt?: string | null;
 }
 
+const PLAIN_COLUMNS: Record<string, string> = {
+  contactName: "contact_name", email: "email", website: "website", industry: "industry", city: "city", address: "address",
+  description: "description", score: "score", notes: "notes", rating: "rating", reviewCount: "review_count",
+  category: "category", googleMapsUrl: "google_maps_url", lat: "lat", lng: "lng", distanceMiles: "distance_miles",
+  leadScore: "lead_score", qualification: "qualification", exclusionReason: "exclusion_reason", contactFormUrl: "contact_form_url",
+  previewUrl: "preview_url", previewPath: "preview_path", previewStatus: "preview_status", previewUpdatedAt: "preview_updated_at",
+  followUpAt: "follow_up_at", dealValue: "deal_value", monthlyValue: "monthly_value", slug: "slug",
+};
+const JSON_COLUMNS: Record<string, string> = {
+  audit: "audit_json", analysis: "analysis_json", hours: "hours_json", reviews: "reviews_json", photos: "photos_json",
+  scoreBreakdown: "score_breakdown_json", price: "price_json",
+};
+const BOOL_COLUMNS: Record<string, string> = {
+  smsConsent: "sms_consent", contactFormCaptcha: "contact_form_captcha", noSolicitation: "no_solicitation", sendByHand: "send_by_hand",
+};
+
+export type LeadPatch = Partial<
+  Pick<
+    Lead,
+    | "contactName" | "email" | "phone" | "website" | "industry" | "city" | "address" | "description" | "audit" | "analysis" | "score"
+    | "smsConsent" | "notes" | "rating" | "reviewCount" | "category" | "googleMapsUrl" | "lat" | "lng" | "distanceMiles" | "hours"
+    | "reviews" | "photos" | "leadScore" | "scoreBreakdown" | "qualification" | "exclusionReason" | "price" | "contactFormUrl"
+    | "contactFormCaptcha" | "noSolicitation" | "sendByHand" | "previewUrl" | "previewPath" | "previewStatus" | "previewUpdatedAt"
+    | "followUpAt" | "dealValue" | "monthlyValue" | "slug"
+  >
+>;
+
 export interface ContactPreferencesPatch {
   emailOptOut?: boolean;
   smsOptOut?: boolean;
@@ -237,6 +340,7 @@ export class CRM {
   readonly db: DatabaseSync;
 
   constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
@@ -244,8 +348,8 @@ export class CRM {
   }
 
   /**
-   * Versioned migrations (PRAGMA user_version). Each step is idempotent, so a fresh
-   * database simply runs them as no-ops once.
+   * Versioned migrations (PRAGMA user_version). Each version's steps run exactly once;
+   * column additions are idempotent so a fresh database passes straight through.
    */
   private migrate(): void {
     const version = Number((this.db.prepare("PRAGMA user_version").get() as Row).user_version);
@@ -253,42 +357,76 @@ export class CRM {
     this.tx(() => {
       const cols = new Set((this.db.prepare("PRAGMA table_info(leads)").all() as Row[]).map((r) => String(r.name)));
       const add = (name: string, type: string) => {
-        if (!cols.has(name)) this.db.exec(`ALTER TABLE leads ADD COLUMN ${name} ${type}`);
+        if (!cols.has(name)) {
+          this.db.exec(`ALTER TABLE leads ADD COLUMN ${name} ${type}`);
+          cols.add(name);
+        }
       };
-      // v1: Claude analysis
-      add("description", "TEXT");
-      add("analysis_json", "TEXT");
-      // v2: per-channel contact preferences, delivery state, reply tracking
-      add("email_opt_out", "INTEGER NOT NULL DEFAULT 0");
-      add("sms_opt_out", "INTEGER NOT NULL DEFAULT 0");
-      add("do_not_contact", "INTEGER NOT NULL DEFAULT 0");
-      add("email_status", "TEXT");
-      add("sms_status", "TEXT");
-      add("last_contacted_at", "TEXT");
-      add("replied", "INTEGER NOT NULL DEFAULT 0");
-      add("sequence_paused", "INTEGER NOT NULL DEFAULT 0");
-      add("last_reply_classification_json", "TEXT");
-      // The old single opt-out flag meant "never contact": carry it onto every new flag.
-      if (cols.has("opted_out")) {
-        this.db.exec("UPDATE leads SET email_opt_out = 1, sms_opt_out = 1, do_not_contact = 1 WHERE opted_out = 1");
+      if (version < 2) {
+        // v1: Claude analysis
+        add("description", "TEXT");
+        add("analysis_json", "TEXT");
+        // v2: per-channel contact preferences, delivery state, reply tracking
+        add("email_opt_out", "INTEGER NOT NULL DEFAULT 0");
+        add("sms_opt_out", "INTEGER NOT NULL DEFAULT 0");
+        add("do_not_contact", "INTEGER NOT NULL DEFAULT 0");
+        add("email_status", "TEXT");
+        add("sms_status", "TEXT");
+        add("last_contacted_at", "TEXT");
+        add("replied", "INTEGER NOT NULL DEFAULT 0");
+        add("sequence_paused", "INTEGER NOT NULL DEFAULT 0");
+        add("last_reply_classification_json", "TEXT");
+        // The old single opt-out flag meant "never contact": carry it onto every new flag.
+        // (Runs once: re-running it later would undo a manual change to an opt-out.)
+        if (cols.has("opted_out")) {
+          this.db.exec("UPDATE leads SET email_opt_out = 1, sms_opt_out = 1, do_not_contact = 1 WHERE opted_out = 1");
+        }
+        // v2: messages → communications (uppercase enums, provider_message_id, sent_at)
+        const hasMessages = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
+        if (hasMessages) {
+          this.db.exec(`
+            INSERT INTO communications (lead_id, draft_id, direction, channel, provider, provider_message_id, recipient, subject, body, status, error, sent_at, created_at, updated_at)
+            SELECT lead_id, draft_id, UPPER(direction), UPPER(channel),
+                   CASE provider WHEN 'dryrun-email' THEN 'DRY_RUN' WHEN 'dryrun-sms' THEN 'DRY_RUN' WHEN 'inbound-hook' THEN 'INBOUND_HOOK' ELSE UPPER(provider) END,
+                   provider_id, recipient, subject, body, UPPER(status), error,
+                   CASE WHEN status = 'failed' THEN NULL ELSE created_at END, created_at, updated_at
+            FROM messages ORDER BY id;
+            DROP TABLE messages;
+          `);
+          this.db.exec(`
+            UPDATE leads SET last_contacted_at = (SELECT MAX(sent_at) FROM communications c WHERE c.lead_id = leads.id AND c.direction = 'OUTBOUND')
+            WHERE last_contacted_at IS NULL;
+            UPDATE leads SET replied = 1, sequence_paused = 1 WHERE EXISTS (SELECT 1 FROM communications c WHERE c.lead_id = leads.id AND c.direction = 'INBOUND');
+          `);
+        }
       }
-      // v2: messages → communications (uppercase enums, provider_message_id, sent_at)
-      const hasMessages = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
-      if (hasMessages) {
-        this.db.exec(`
-          INSERT INTO communications (lead_id, draft_id, direction, channel, provider, provider_message_id, recipient, subject, body, status, error, sent_at, created_at, updated_at)
-          SELECT lead_id, draft_id, UPPER(direction), UPPER(channel),
-                 CASE provider WHEN 'dryrun-email' THEN 'DRY_RUN' WHEN 'dryrun-sms' THEN 'DRY_RUN' WHEN 'inbound-hook' THEN 'INBOUND_HOOK' ELSE UPPER(provider) END,
-                 provider_id, recipient, subject, body, UPPER(status), error,
-                 CASE WHEN status = 'failed' THEN NULL ELSE created_at END, created_at, updated_at
-          FROM messages ORDER BY id;
-          DROP TABLE messages;
-        `);
-        this.db.exec(`
-          UPDATE leads SET last_contacted_at = (SELECT MAX(sent_at) FROM communications c WHERE c.lead_id = leads.id AND c.direction = 'OUTBOUND')
-          WHERE last_contacted_at IS NULL;
-          UPDATE leads SET replied = 1, sequence_paused = 1 WHERE EXISTS (SELECT 1 FROM communications c WHERE c.lead_id = leads.id AND c.direction = 'INBOUND');
-        `);
+      if (version < 3) {
+        // v3: lead generator / campaigns
+        for (const [name, type] of [
+          ["category", "TEXT"], ["google_maps_url", "TEXT"], ["lat", "REAL"], ["lng", "REAL"], ["distance_miles", "REAL"],
+          ["hours_json", "TEXT"], ["reviews_json", "TEXT"], ["photos_json", "TEXT"], ["lead_score", "INTEGER"],
+          ["score_breakdown_json", "TEXT"], ["qualification", "TEXT"], ["exclusion_reason", "TEXT"], ["price_json", "TEXT"],
+          ["contact_form_url", "TEXT"], ["contact_form_captcha", "INTEGER NOT NULL DEFAULT 0"], ["no_solicitation", "INTEGER NOT NULL DEFAULT 0"],
+          ["send_by_hand", "INTEGER NOT NULL DEFAULT 0"], ["preview_url", "TEXT"], ["preview_path", "TEXT"], ["preview_status", "TEXT"],
+          ["preview_updated_at", "TEXT"], ["follow_up_at", "TEXT"], ["deal_value", "REAL"], ["monthly_value", "REAL"], ["slug", "TEXT"],
+        ] as const) {
+          add(name, type);
+        }
+        this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS leads_slug_uq ON leads(slug) WHERE slug IS NOT NULL");
+        this.db.exec("CREATE INDEX IF NOT EXISTS leads_qualification_idx ON leads(qualification)");
+        // Contact-form submissions are communications too: allow channel FORM (SQLite can't alter a CHECK, so rebuild).
+        const commSql = String((this.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'communications'").get() as Row | undefined)?.sql ?? "");
+        if (commSql && !commSql.includes("'FORM'")) {
+          this.db.exec(`
+            ALTER TABLE communications RENAME TO communications_v2;
+            ${SCHEMA.slice(SCHEMA.indexOf("CREATE TABLE IF NOT EXISTS communications"), SCHEMA.indexOf("CREATE UNIQUE INDEX IF NOT EXISTS communications_provider_msg_uq"))}
+            INSERT INTO communications SELECT * FROM communications_v2;
+            DROP TABLE communications_v2;
+            CREATE UNIQUE INDEX IF NOT EXISTS communications_provider_msg_uq ON communications(provider, provider_message_id) WHERE provider_message_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS communications_idempotency_uq ON communications(idempotency_key) WHERE idempotency_key IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS communications_lead_idx ON communications(lead_id);
+          `);
+        }
       }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
@@ -347,6 +485,11 @@ export class CRM {
     return { lead, created: true };
   }
 
+  /** The existing lead for this business, if we've ever stored it (any campaign): same place id, website or phone. */
+  findExisting(b: { source: string; sourceId?: string | null; website?: string | null; phone?: string | null }): Lead | null {
+    return this.findDuplicate(b.source, b.sourceId ?? null, b.website ? b.website.trim() : null, normalizePhone(b.phone));
+  }
+
   private findDuplicate(source: string, sourceId: string | null, website: string | null, phone: string | null): Lead | null {
     if (sourceId) {
       const r = this.db.prepare("SELECT * FROM leads WHERE source = ? AND source_id = ?").get(source, sourceId) as Row | undefined;
@@ -391,38 +534,26 @@ export class CRM {
     return r ? rowToLead(r) : null;
   }
 
-  updateLead(
-    id: number,
-    patch: Partial<
-      Pick<Lead, "contactName" | "email" | "phone" | "website" | "industry" | "city" | "description" | "audit" | "analysis" | "score" | "smsConsent" | "notes">
-    >,
-  ): Lead {
+  /**
+   * Update profile/campaign fields. Contact preferences (opt-outs, do-not-contact) are
+   * deliberately NOT updatable here — only setContactPreferences / optOut change them.
+   */
+  updateLead(id: number, patch: LeadPatch): Lead {
     const cols: string[] = [];
     const vals: (string | number | null)[] = [];
-    const map: Record<string, string> = {
-      contactName: "contact_name",
-      email: "email",
-      phone: "phone",
-      website: "website",
-      industry: "industry",
-      city: "city",
-      description: "description",
-      score: "score",
-      notes: "notes",
-    };
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined) continue;
-      if (k === "audit" || k === "analysis") {
-        cols.push(`${k}_json = ?`);
-        vals.push(v == null ? null : JSON.stringify(v));
-      } else if (k === "smsConsent") {
-        cols.push("sms_consent = ?");
-        vals.push(v ? 1 : 0);
-      } else if (k === "phone") {
+      if (k === "phone") {
         cols.push("phone = ?");
         vals.push(normalizePhone(v as string));
-      } else if (map[k]) {
-        cols.push(`${map[k]} = ?`);
+      } else if (k in JSON_COLUMNS) {
+        cols.push(`${JSON_COLUMNS[k]} = ?`);
+        vals.push(v == null ? null : JSON.stringify(v));
+      } else if (k in BOOL_COLUMNS) {
+        cols.push(`${BOOL_COLUMNS[k]} = ?`);
+        vals.push(v ? 1 : 0);
+      } else if (k in PLAIN_COLUMNS) {
+        cols.push(`${PLAIN_COLUMNS[k]} = ?`);
         vals.push(v as string | number | null);
       }
     }
@@ -672,6 +803,98 @@ export class CRM {
     return Number(r.n);
   }
 
+  // ---------- campaigns ----------
+
+  createCampaign(c: Pick<Campaign, "name" | "centerLabel" | "radiusMiles" | "areas" | "industries" | "targetCount" | "maxSearchRequests" | "maxCostUsd" | "qualifyScore"> & { centerLat?: number | null; centerLng?: number | null }): Campaign {
+    const res = this.db
+      .prepare(
+        `INSERT INTO campaigns (name, center_label, center_lat, center_lng, radius_miles, areas_json, industries_json, target_count, max_search_requests, max_cost_usd, qualify_score, stats_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        c.name, c.centerLabel, c.centerLat ?? null, c.centerLng ?? null, c.radiusMiles, JSON.stringify(c.areas), JSON.stringify(c.industries),
+        c.targetCount, c.maxSearchRequests, c.maxCostUsd, c.qualifyScore, JSON.stringify(emptyStats()),
+      );
+    return this.getCampaign(Number(res.lastInsertRowid))!;
+  }
+
+  getCampaign(id: number): Campaign | null {
+    const r = this.db.prepare("SELECT * FROM campaigns WHERE id = ?").get(id) as Row | undefined;
+    return r ? rowToCampaign(r) : null;
+  }
+
+  listCampaigns(): Campaign[] {
+    return (this.db.prepare("SELECT * FROM campaigns ORDER BY id DESC").all() as Row[]).map(rowToCampaign);
+  }
+
+  updateCampaign(id: number, patch: Partial<Pick<Campaign, "status" | "stats" | "error" | "centerLat" | "centerLng">>): Campaign {
+    const cur = this.getCampaign(id);
+    if (!cur) throw new Error(`campaign ${id} not found`);
+    this.db
+      .prepare("UPDATE campaigns SET status = ?, stats_json = ?, error = ?, center_lat = ?, center_lng = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .run(
+        patch.status ?? cur.status,
+        JSON.stringify(patch.stats ?? cur.stats),
+        patch.error === undefined ? cur.error : patch.error,
+        patch.centerLat === undefined ? cur.centerLat : patch.centerLat,
+        patch.centerLng === undefined ? cur.centerLng : patch.centerLng,
+        id,
+      );
+    return this.getCampaign(id)!;
+  }
+
+  linkLeadToCampaign(campaignId: number, leadId: number): void {
+    this.db.prepare("INSERT OR IGNORE INTO campaign_leads (campaign_id, lead_id) VALUES (?, ?)").run(campaignId, leadId);
+  }
+
+  campaignIdsForLead(leadId: number): number[] {
+    return (this.db.prepare("SELECT campaign_id FROM campaign_leads WHERE lead_id = ? ORDER BY campaign_id").all(leadId) as Row[]).map((r) => Number(r.campaign_id));
+  }
+
+  leadsForCampaign(campaignId: number): Lead[] {
+    return (
+      this.db.prepare("SELECT l.* FROM leads l JOIN campaign_leads cl ON cl.lead_id = l.id WHERE cl.campaign_id = ? ORDER BY l.lead_score DESC, l.id").all(campaignId) as Row[]
+    ).map(rowToLead);
+  }
+
+  /** A slug no other lead uses: joes-plumbing, joes-plumbing-corona, joes-plumbing-corona-2… */
+  uniqueSlug(base: string, leadId: number): string {
+    const taken = (slug: string) => Boolean(this.db.prepare("SELECT 1 FROM leads WHERE slug = ? AND id != ?").get(slug, leadId));
+    if (!taken(base)) return base;
+    for (let i = 2; ; i++) if (!taken(`${base}-${i}`)) return `${base}-${i}`;
+  }
+
+  // ---------- API usage / cost ----------
+
+  recordUsage(e: UsageEvent): void {
+    this.db
+      .prepare("INSERT INTO api_usage (provider, operation, units, input_tokens, output_tokens, cost_usd, campaign_id, lead_id, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(e.provider, e.operation, e.units ?? 1, e.inputTokens ?? 0, e.outputTokens ?? 0, e.costUsd, e.campaignId ?? null, e.leadId ?? null, e.meta ? JSON.stringify(e.meta) : null);
+  }
+
+  usageSummary(filter: { campaignId?: number; sinceIso?: string } = {}): UsageSummary {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.campaignId !== undefined) (where.push("campaign_id = ?"), args.push(filter.campaignId));
+    if (filter.sinceIso) (where.push("created_at >= ?"), args.push(filter.sinceIso));
+    const rows = this.db
+      .prepare(
+        `SELECT provider, operation, COUNT(*) AS calls, SUM(units) AS units, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, SUM(cost_usd) AS cost
+         FROM api_usage ${where.length ? "WHERE " + where.join(" AND ") : ""} GROUP BY provider, operation ORDER BY cost DESC`,
+      )
+      .all(...args) as Row[];
+    const lines = rows.map((r) => ({
+      provider: String(r.provider),
+      operation: String(r.operation),
+      calls: Number(r.calls),
+      units: Number(r.units),
+      inputTokens: Number(r.input_tokens),
+      outputTokens: Number(r.output_tokens),
+      costUsd: Number(r.cost),
+    }));
+    return { totalUsd: lines.reduce((s2, l) => s2 + l.costUsd, 0), lines };
+  }
+
   // ---------- events / reporting ----------
 
   logEvent(leadId: number | null, type: string, detail?: string): void {
@@ -702,6 +925,37 @@ export class CRM {
     }
     return { byStatus, funnel };
   }
+}
+
+export interface UsageSummary {
+  totalUsd: number;
+  lines: { provider: string; operation: string; calls: number; units: number; inputTokens: number; outputTokens: number; costUsd: number }[];
+}
+
+export function emptyStats(): CampaignStats {
+  return { searches: 0, found: 0, duplicates: 0, excluded: {}, belowThreshold: 0, qualified: 0, costUsd: 0, log: [] };
+}
+
+function rowToCampaign(r: Row): Campaign {
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    centerLabel: String(r.center_label),
+    centerLat: r.center_lat == null ? null : Number(r.center_lat),
+    centerLng: r.center_lng == null ? null : Number(r.center_lng),
+    radiusMiles: Number(r.radius_miles),
+    areas: JSON.parse(String(r.areas_json)) as string[],
+    industries: JSON.parse(String(r.industries_json)) as string[],
+    targetCount: Number(r.target_count),
+    maxSearchRequests: Number(r.max_search_requests),
+    maxCostUsd: Number(r.max_cost_usd),
+    qualifyScore: Number(r.qualify_score),
+    status: r.status as Campaign["status"],
+    stats: { ...emptyStats(), ...(JSON.parse(String(r.stats_json)) as Partial<CampaignStats>) },
+    error: (r.error as string) ?? null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
 }
 
 export function hostOf(url: string): string | null {

@@ -7,6 +7,31 @@ export interface Contact {
   contactName: string | null;
   phone: string | null;
   source: string | null;
+  /** Page with a contact form (a <form> with a message box), if one was found. */
+  contactFormUrl?: string | null;
+  /** That form is protected by a CAPTCHA: never automate it, send by hand. */
+  captcha?: boolean;
+  /** The site says no solicitation (or similar): skip this business entirely. */
+  noSolicitation?: boolean;
+}
+
+const NO_SOLICITATION =
+  /\b(no[\s-]+solicit(?:ing|ation|ations|ors)?|solicitors?\s+(?:are\s+)?not\s+(?:welcome|accepted)|(?:please\s+)?do\s+not\s+solicit|we\s+do\s+not\s+accept\s+(?:any\s+)?solicitations?|no\s+(?:sales|marketing)\s+(?:calls|inquiries|pitches|emails|solicitations)|not\s+interested\s+in\s+(?:marketing|seo|web\s*(?:site|design))\s+services)\b/i;
+const CAPTCHA = /g-recaptcha|grecaptcha|recaptcha\/(?:api|enterprise)|hcaptcha|h-captcha|cf-turnstile|challenges\.cloudflare\.com\/turnstile|friendly-?captcha|captcha/i;
+
+const visibleText = (html: string) =>
+  html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+/** Rule 3: the business says it doesn't want solicitations. */
+export function saysNoSolicitation(html: string): boolean {
+  return NO_SOLICITATION.test(visibleText(html));
+}
+
+/** A contact form = a <form> with a message box. Reports whether it is CAPTCHA-protected. */
+export function detectContactForm(html: string): { hasForm: boolean; captcha: boolean } {
+  const forms = html.match(/<form\b[\s\S]*?<\/form>/gi) ?? [];
+  const hasForm = forms.some((f) => /<textarea\b/i.test(f));
+  return { hasForm, captcha: hasForm && CAPTCHA.test(html) };
 }
 
 const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
@@ -130,7 +155,7 @@ export async function findContact(
   opts: { hunterApiKey?: string; fetchImpl?: Fetch } = {},
 ): Promise<Contact> {
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const result: Contact = { email: null, contactName: null, phone: null, source: null };
+  const result: Contact = { email: null, contactName: null, phone: null, source: null, contactFormUrl: null, captcha: false, noSolicitation: false };
   if (!website) return result;
   const host = hostOf(website);
   const pages: FetchedPage[] = [];
@@ -147,6 +172,14 @@ export async function findContact(
       if (tel) result.phone = tel;
     }
     if (result.email && !result.source) result.source = "website";
+    if (saysNoSolicitation(p.html)) result.noSolicitation = true;
+    if (!result.contactFormUrl) {
+      const form = detectContactForm(p.html);
+      if (form.hasForm) {
+        result.contactFormUrl = p.finalUrl || p.url;
+        result.captcha = form.captcha;
+      }
+    }
   }
   if ((!result.email || !result.contactName) && opts.hunterApiKey && host) {
     const h = await hunterLookup(host, opts.hunterApiKey, fetchImpl).catch(() => null);

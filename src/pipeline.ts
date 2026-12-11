@@ -15,6 +15,7 @@ import { ProviderSendError, SendRejectedError, type Contactability } from "./ser
 import { classifyAndApply, isOptOutPhrase, type ReplyClassifier } from "./services/replies.js";
 import type { Channel, Lead, LeadStatus, ReplyClassificationRecord } from "./types.js";
 import { PIPELINE, toCommChannel } from "./types.js";
+import { loadPriceTable, smsSegments, type PriceTable } from "./campaigns/usage.js";
 
 export interface PipelineDeps {
   cfg: Config;
@@ -26,6 +27,8 @@ export interface PipelineDeps {
   sms: SmsSender | null;
   fetchImpl?: Fetch;
   now?: () => Date;
+  /** Used to record estimated cost of live sends. */
+  prices?: PriceTable;
 }
 
 const stageIndex = (s: LeadStatus) => PIPELINE.indexOf(s as (typeof PIPELINE)[number]);
@@ -219,13 +222,26 @@ export class Pipeline {
   // ---------- explicit sends (confirmation modal, CLI) ----------
 
   /** sendLeadEmail with this pipeline's database, config and Resend transport. */
-  sendEmail(input: SendLeadEmailInput, opts: SendOptions = {}) {
-    return sendLeadEmail(input, { crm: this.crm, cfg: this.cfg, sender: this.deps.email, now: this.now }, opts);
+  async sendEmail(input: SendLeadEmailInput, opts: SendOptions = {}) {
+    const r = await sendLeadEmail(input, { crm: this.crm, cfg: this.cfg, sender: this.deps.email, now: this.now }, opts);
+    if (!r.dryRun && !r.duplicate) {
+      this.crm.recordUsage({ provider: "RESEND", operation: "sendEmail", costUsd: this.prices.resendEmail, leadId: input.leadId });
+    }
+    return r;
   }
 
   /** sendLeadSMS with this pipeline's database, config and Twilio transport. */
-  sendSms(input: SendLeadSmsInput, opts: SendOptions = {}) {
-    return sendLeadSMS(input, { crm: this.crm, cfg: this.cfg, sender: this.deps.sms, now: this.now }, opts);
+  async sendSms(input: SendLeadSmsInput, opts: SendOptions = {}) {
+    const r = await sendLeadSMS(input, { crm: this.crm, cfg: this.cfg, sender: this.deps.sms, now: this.now }, opts);
+    if (!r.dryRun && !r.duplicate) {
+      const segments = smsSegments(r.communication.body);
+      this.crm.recordUsage({ provider: "TWILIO", operation: "sendSms", units: segments, costUsd: segments * this.prices.twilioSmsSegment, leadId: input.leadId });
+    }
+    return r;
+  }
+
+  private get prices(): PriceTable {
+    return (this.deps.prices ??= loadPriceTable());
   }
 
   /** What the confirmation modals show: who it goes to, whether it can be sent, and the exact compliance text added. */
