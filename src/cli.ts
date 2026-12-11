@@ -146,6 +146,8 @@ async function main() {
       app.listen(cfg.port, () => {
         print(`Dashboard: http://localhost:${cfg.port}  (public: ${cfg.publicBaseUrl})${cfg.dryRun ? "  [DRY RUN]" : ""}`);
         print(claude ? `Claude: ${cfg.anthropicModel}` : "Claude: not configured (set ANTHROPIC_API_KEY) — AI buttons will be disabled.");
+        if (!cfg.dryRun && !cfg.appSecretConfigured) print("Warning: APP_SECRET is not set (or too short) — live email is disabled until it is. Generate one with: openssl rand -hex 32");
+        if (!cfg.dryRun && !cfg.sender.physicalAddress) print("Warning: SENDER_PHYSICAL_ADDRESS is empty — live email is disabled until it is set (CAN-SPAM).");
         if (!cfg.dashboardToken) print("Warning: DASHBOARD_TOKEN is not set — the API is unauthenticated. Don't expose this port publicly.");
       });
       const every = Number(values["send-every"] ?? 0);

@@ -2,8 +2,8 @@ import { loadConfig, type Config } from "../src/config.js";
 import { CRM } from "../src/crm/db.js";
 import type { Personalizer, Outreach, ReplyClassification } from "../src/ai/personalize.js";
 import type { ClaudeService } from "../src/ai/claude.js";
-import { DryRunEmailSender } from "../src/channels/email.js";
-import { DryRunSmsSender } from "../src/channels/sms.js";
+import type { EmailMessage, EmailSender, SendResult } from "../src/channels/email.js";
+import type { SmsMessage, SmsSender } from "../src/channels/sms.js";
 import { Pipeline } from "../src/pipeline.js";
 import type { Fetch } from "../src/leads/finder.js";
 import type { Lead } from "../src/types.js";
@@ -12,7 +12,9 @@ export function testConfig(over: Partial<Config["rules"]> = {}): Config {
   const cfg = loadConfig();
   cfg.dbPath = ":memory:";
   cfg.dryRun = true;
-  cfg.appSecret = "test-secret";
+  cfg.appSecret = "test-secret-0123456789abcdef-test";
+  cfg.appSecretConfigured = true;
+  cfg.sender.physicalAddress = "123 Main St, Eastvale, CA 91752";
   cfg.publicBaseUrl = "https://crm.example.test";
   cfg.googlePlacesApiKey = "test-key";
   cfg.hunterApiKey = "";
@@ -98,8 +100,30 @@ export function fakeFetch(routes: Record<string, { status?: number; body: unknow
 export function makePipeline(cfg = testConfig(), fetchImpl?: Fetch, now?: () => Date, claude: ClaudeService | null = null) {
   const crm = new CRM(":memory:");
   const personalizer = new FakePersonalizer();
-  const email = new DryRunEmailSender();
-  const sms = new DryRunSmsSender();
+  const email = new RecordingEmailSender();
+  const sms = new RecordingSmsSender();
   const pipeline = new Pipeline({ cfg, crm, personalizer, email, sms, fetchImpl, now, claude });
   return { cfg, crm, personalizer, email, sms, pipeline };
+}
+
+let fakeIds = 0;
+
+/** Stands in for the live Resend transport: records what would be delivered. */
+export class RecordingEmailSender implements EmailSender {
+  readonly provider = "RESEND" as const;
+  readonly sent: EmailMessage[] = [];
+  async send(msg: EmailMessage): Promise<SendResult> {
+    this.sent.push(msg);
+    return { provider: this.provider, providerMessageId: `re_test_${++fakeIds}` };
+  }
+}
+
+/** Stands in for the live Twilio transport: records what would be delivered. */
+export class RecordingSmsSender implements SmsSender {
+  readonly provider = "TWILIO" as const;
+  readonly sent: SmsMessage[] = [];
+  async send(msg: SmsMessage): Promise<SendResult> {
+    this.sent.push(msg);
+    return { provider: this.provider, providerMessageId: `SMtest${++fakeIds}` };
+  }
 }

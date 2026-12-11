@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 
 /** Minimal .env loader so the project has no dotenv dependency. Existing env vars win. */
 export function loadDotEnv(path = ".env"): void {
@@ -36,8 +37,10 @@ export interface Config {
   publicBaseUrl: string;
   port: number;
   dashboardToken: string;
-  /** Signs unsubscribe links. */
+  /** Signs unsubscribe links. Random per process when APP_SECRET isn't set (dry runs only). */
   appSecret: string;
+  /** True when APP_SECRET is a real secret (≥ 24 chars). Live email requires it, or unsubscribe links could be forged. */
+  appSecretConfigured: boolean;
   dryRun: boolean;
   /** Set when running behind a reverse proxy so req.ip is the real client. */
   trustProxy: boolean;
@@ -115,7 +118,7 @@ export function loadConfig(): Config {
     publicBaseUrl: str("PUBLIC_BASE_URL", "http://localhost:3000").replace(/\/$/, ""),
     port: num("PORT", 3000),
     dashboardToken: str("DASHBOARD_TOKEN"),
-    appSecret: str("APP_SECRET", "change-me"),
+    ...appSecretFromEnv(str("APP_SECRET")),
     trustProxy: bool("TRUST_PROXY", false),
     aiRateLimitPerMinute: num("AI_RATE_LIMIT_PER_MINUTE", 20),
     sendRateLimitPerMinute: num("SEND_RATE_LIMIT_PER_MINUTE", 10),
@@ -185,4 +188,15 @@ export function formatFrom(name: string, email: string): string {
   if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(addr)) throw new Error(`OUTREACH_FROM_EMAIL is not a valid email address: ${addr}`);
   const display = name.replace(/[\r\n"<>\\]/g, "").trim();
   return display ? `"${display}" <${addr}>` : addr;
+}
+
+/**
+ * APP_SECRET signs unsubscribe links. A missing, short or placeholder secret is replaced
+ * with a random one for this process (fine for dry runs), and live email is refused
+ * until a real one is set, because links signed with a guessable secret can be forged.
+ */
+export function appSecretFromEnv(raw: string): { appSecret: string; appSecretConfigured: boolean } {
+  const v = raw.trim();
+  const configured = v.length >= 24 && !/^(change-?me|secret|changeme)/i.test(v);
+  return configured ? { appSecret: v, appSecretConfigured: true } : { appSecret: randomBytes(32).toString("hex"), appSecretConfigured: false };
 }

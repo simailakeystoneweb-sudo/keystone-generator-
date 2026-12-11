@@ -632,3 +632,67 @@ test("migration: old messages table and opted_out flag carry over", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------- audit batch 2 regressions
+
+test("audit E1: dry runs are recorded but never count as contact, and don't block the live send", async () => {
+  const { DryRunEmailSender } = await import("../src/channels/email.js");
+  const { RecordingEmailSender } = await import("./helpers.js");
+  const cfg = testConfig();
+  const crm = new CRM(":memory:");
+  const dry = new DryRunEmailSender();
+  const { lead } = crm.upsertBusiness({ businessName: "Joe's", phone: "(512) 555-0100", source: "t", sourceId: "1" });
+  crm.updateLead(lead.id, { email: "joe@joes.com" });
+  crm.saveDraft(lead.id, { emailSubject: "Hi", emailBody: "Body", smsBody: "", reasoning: "" });
+  crm.decideDraft(crm.latestDraft(lead.id)!.id, true, "test");
+  crm.setStatus(lead.id, "approved", "test", { force: true });
+
+  const dryPipeline = new Pipeline({ cfg, crm, personalizer: null, email: dry, sms: null, now: () => NOW });
+  assert.equal(await dryPipeline.trySend(lead.id, "email"), null);
+  assert.equal(dry.sent.length, 1);
+  const afterDry = crm.getLead(lead.id)!;
+  assert.equal(afterDry.status, "approved", "stage unchanged");
+  assert.equal(afterDry.emailStatus, null);
+  assert.equal(afterDry.lastContactedAt, null);
+  assert.equal(crm.communicationsForLead(lead.id)[0].provider, "DRY_RUN");
+  assert.match((await dryPipeline.trySend(lead.id, "email"))!, /already sent/, "dry-run mode doesn't repeat itself");
+  assert.equal(crm.countOutboundSince("EMAIL", "2000-01-01T00:00:00Z"), 0, "dry runs don't use up the live daily cap");
+
+  const live = new RecordingEmailSender();
+  const livePipeline = new Pipeline({ cfg, crm, personalizer: null, email: live, sms: null, now: () => NOW });
+  assert.equal(await livePipeline.trySend(lead.id, "email"), null, "going live still sends");
+  assert.equal(live.sent.length, 1);
+  const afterLive = crm.getLead(lead.id)!;
+  assert.equal(afterLive.status, "sent");
+  assert.equal(afterLive.emailStatus, "SENT");
+  assert.deepEqual(crm.stats().funnel.sent, 1);
+});
+
+test("audit E2/E3: live email needs a postal address and a real APP_SECRET; dry runs don't", async () => {
+  const { appSecretFromEnv } = await import("../src/config.js");
+  const { DryRunEmailSender } = await import("../src/channels/email.js");
+  for (const weak of ["", "change-me", "short-secret", "changeme-but-long-enough-123456"]) {
+    const r = appSecretFromEnv(weak);
+    assert.equal(r.appSecretConfigured, false, weak);
+    assert.equal(r.appSecret.length, 64, "replaced with a random per-process secret");
+  }
+  assert.equal(appSecretFromEnv("9f8e7d6c5b4a39281706f5e4d3c2b1a0").appSecretConfigured, true);
+
+  const noAddress = testConfig();
+  noAddress.sender.physicalAddress = "";
+  const w = world({ cfg: noAddress });
+  const a = w.addLead();
+  await rejectsWith(sendLeadEmail({ leadId: a.id, email: a.email!, subject: "s", body: "b" }, w.deps), "NOT_CONFIGURED");
+  const dry = await sendLeadEmail({ leadId: a.id, email: a.email!, subject: "s", body: "b" }, { ...w.deps, sender: new DryRunEmailSender() });
+  assert.equal(dry.dryRun, true);
+
+  const weakSecret = testConfig();
+  weakSecret.appSecretConfigured = false;
+  const w2 = world({ cfg: weakSecret });
+  const b = w2.addLead();
+  await assert.rejects(sendLeadEmail({ leadId: b.id, email: b.email!, subject: "s", body: "b" }, w2.deps), /APP_SECRET/);
+  const preview = w2.pipeline.sendPreview(b.id).email;
+  assert.equal(preview.ok, false);
+  assert.match(preview.message, /APP_SECRET/);
+  assert.equal(w2.resend.calls.length, 0);
+});

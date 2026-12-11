@@ -179,6 +179,7 @@ export async function sendLeadSMS(input: SendLeadSmsInput, deps: LeadSmsDeps, op
     }
 
     const sentAt = now().toISOString();
+    const dryRun = result.provider === "DRY_RUN";
     const communication = crm.tx(() => {
       const c = crm.recordCommunication({
         leadId,
@@ -195,11 +196,12 @@ export async function sendLeadSMS(input: SendLeadSmsInput, deps: LeadSmsDeps, op
         status: "SENT",
         sentAt,
       });
-      crm.markContacted(leadId, "SMS", sentAt);
-      crm.logEvent(leadId, "sms.sent", `${result.provider} ${result.providerMessageId ?? ""}`.trim());
+      // Dry runs are recorded for review but never count as contact.
+      if (!dryRun) crm.markContacted(leadId, "SMS", sentAt);
+      crm.logEvent(leadId, dryRun ? "sms.dry_run" : "sms.sent", `${result.provider} ${result.providerMessageId ?? ""}`.trim());
       return c;
     });
-    return { communication, lead: crm.getLead(leadId)!, dryRun: result.provider === "DRY_RUN", duplicate: false };
+    return { communication, lead: crm.getLead(leadId)!, dryRun, duplicate: false };
   });
 }
 

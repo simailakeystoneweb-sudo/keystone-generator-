@@ -8,7 +8,7 @@ import type { AnalyzeLeadInput, ClaudeService, ColdEmail, ColdSms, FollowUp } fr
 import { composeEmail, unsubscribeUrl, verifyUnsubscribeToken, type EmailSender } from "./channels/email.js";
 import { composeSms, type SmsSender } from "./channels/sms.js";
 import { decideApproval, sendBlocker, startOfLocalDayIso } from "./rules.js";
-import { checkEmailContactable, sendLeadEmail, type SendLeadEmailInput, type SendOptions } from "./services/email/resend.js";
+import { checkEmailContactable, emailConfigProblem, sendLeadEmail, type SendLeadEmailInput, type SendOptions } from "./services/email/resend.js";
 import { checkSmsContactable, handleIncomingSms, sendLeadSMS, type IncomingSms, type SendLeadSmsInput } from "./services/sms/twilio.js";
 import { toE164 } from "./services/sms/phone.js";
 import { ProviderSendError, SendRejectedError, type Contactability } from "./services/errors.js";
@@ -185,11 +185,16 @@ export class Pipeline {
 
     const now = this.now();
     const since = startOfLocalDayIso(now, this.cfg.rules.timezone);
-    const history = this.crm.communicationsForLead(leadId).filter((m) => m.direction === "OUTBOUND" && m.status !== "FAILED");
+    // Dry-run records only count while still in dry-run mode: once live, a lead that was only
+    // "sent" in a dry run hasn't really been contacted and must still get its message.
+    const dryRun = sender.provider === "DRY_RUN";
+    const history = this.crm
+      .communicationsForLead(leadId)
+      .filter((m) => m.direction === "OUTBOUND" && m.status !== "FAILED" && (dryRun || m.provider !== "DRY_RUN"));
     const firstEmail = history.find((m) => m.channel === "EMAIL");
     const blocker = sendBlocker(channel, lead, this.cfg.rules, {
       now,
-      sentToday: { email: this.crm.countOutboundSince("EMAIL", since), sms: this.crm.countOutboundSince("SMS", since) },
+      sentToday: { email: this.crm.countOutboundSince("EMAIL", since, dryRun), sms: this.crm.countOutboundSince("SMS", since, dryRun) },
       isSuppressed: (v) => this.crm.isSuppressed(v),
       firstEmailAt: firstEmail ? new Date(firstEmail.sentAt ?? firstEmail.createdAt) : null,
       alreadySent: { email: Boolean(firstEmail), sms: history.some((m) => m.channel === "SMS") },
@@ -232,10 +237,11 @@ export class Pipeline {
     const emailCheck = checkEmailContactable(this.crm, lead);
     const smsCheck = checkSmsContactable(this.crm, this.cfg, lead, this.now());
     const footer = composeEmail(this.cfg, "", unsubscribeUrl(this.cfg, leadId)).text.trim();
+    const emailConfig = this.deps.email ? emailConfigProblem(this.cfg, this.deps.email) : null;
     return {
       email: {
         ...(this.deps.email ? emailCheck : { ok: false, code: "NOT_CONFIGURED", message: "Email sending is not configured (set RESEND_API_KEY and OUTREACH_FROM_EMAIL)." }),
-        ...(emailCheck.ok && this.deps.email && !this.cfg.emailFrom ? { ok: false, code: "NOT_CONFIGURED", message: "Set OUTREACH_FROM_EMAIL to send email." } : {}),
+        ...(emailCheck.ok && emailConfig ? { ok: false, code: "NOT_CONFIGURED", message: emailConfig } : {}),
         to: lead.email,
         from: this.cfg.emailFrom,
         provider: this.deps.email?.provider ?? null,

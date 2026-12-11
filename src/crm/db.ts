@@ -661,10 +661,13 @@ export class CRM {
     return (this.db.prepare("SELECT * FROM communications WHERE lead_id = ? ORDER BY id").all(leadId) as Row[]).map(rowToCommunication);
   }
 
-  /** Outbound messages on `channel` sent since `sinceIso` (used for daily caps). */
-  countOutboundSince(channel: CommChannel, sinceIso: string): number {
+  /** Outbound messages on `channel` sent since `sinceIso` (used for daily caps). Dry runs count only toward dry-run caps. */
+  countOutboundSince(channel: CommChannel, sinceIso: string, includeDryRun = false): number {
     const r = this.db
-      .prepare("SELECT COUNT(*) AS n FROM communications WHERE channel = ? AND direction = 'OUTBOUND' AND status != 'FAILED' AND created_at >= ?")
+      .prepare(
+        `SELECT COUNT(*) AS n FROM communications WHERE channel = ? AND direction = 'OUTBOUND' AND status != 'FAILED' AND created_at >= ?
+         ${includeDryRun ? "" : "AND provider != 'DRY_RUN'"}`,
+      )
       .get(channel, sinceIso) as Row;
     return Number(r.n);
   }

@@ -105,6 +105,18 @@ export interface SendLeadEmailResult {
   duplicate: boolean;
 }
 
+/**
+ * Live email needs a From address, a physical postal address in the footer (CAN-SPAM)
+ * and a real APP_SECRET for unsubscribe links. Dry runs only need the From address.
+ */
+export function emailConfigProblem(cfg: Config, sender: EmailSender): string | null {
+  if (!cfg.emailFrom) return "Set OUTREACH_FROM_EMAIL to send email.";
+  if (sender.provider === "DRY_RUN") return null;
+  if (!cfg.sender.physicalAddress.trim()) return "Set SENDER_PHYSICAL_ADDRESS: commercial email must include a physical postal address (CAN-SPAM).";
+  if (!cfg.appSecretConfigured) return "Set APP_SECRET to a random value of at least 24 characters (it signs unsubscribe links).";
+  return null;
+}
+
 /** Can this lead be emailed right now? Checked before every send (and shown in the confirmation modal). */
 export function checkEmailContactable(crm: CRM, lead: Lead): Contactability {
   if (!lead.email) return notContactable("NO_EMAIL", "This lead has no email address.");
@@ -151,7 +163,8 @@ export async function sendLeadEmail(input: SendLeadEmailInput, deps: LeadEmailDe
   // The address must be the lead's own — the API can't be used to email arbitrary people.
   if (email !== lead.email!.trim().toLowerCase()) throw new SendRejectedError("EMAIL_MISMATCH", "That email address doesn't match this lead's email.");
   if (!sender) throw new SendRejectedError("NOT_CONFIGURED", "Email sending is not configured (set RESEND_API_KEY).");
-  if (!cfg.emailFrom) throw new SendRejectedError("NOT_CONFIGURED", "Set OUTREACH_FROM_EMAIL to send email.");
+  const config = emailConfigProblem(cfg, sender);
+  if (config) throw new SendRejectedError("NOT_CONFIGURED", config);
 
   return withSendLock(crm, `email:${leadId}`, async () => {
     const unsubUrl = unsubscribeUrl(cfg, leadId);
@@ -180,6 +193,7 @@ export async function sendLeadEmail(input: SendLeadEmailInput, deps: LeadEmailDe
     }
 
     const sentAt = now().toISOString();
+    const dryRun = result.provider === "DRY_RUN";
     const communication = crm.tx(() => {
       const c = crm.recordCommunication({
         leadId,
@@ -197,11 +211,13 @@ export async function sendLeadEmail(input: SendLeadEmailInput, deps: LeadEmailDe
         status: "SENT",
         sentAt,
       });
-      crm.markContacted(leadId, "EMAIL", sentAt);
-      crm.logEvent(leadId, "email.sent", `${result.provider} ${result.providerMessageId ?? ""}`.trim());
+      // A dry run is recorded for review but never counts as contact: the lead's status,
+      // email_status and last_contacted_at only change when something was really delivered.
+      if (!dryRun) crm.markContacted(leadId, "EMAIL", sentAt);
+      crm.logEvent(leadId, dryRun ? "email.dry_run" : "email.sent", `${result.provider} ${result.providerMessageId ?? ""}`.trim());
       return c;
     });
-    return { communication, lead: crm.getLead(leadId)!, dryRun: result.provider === "DRY_RUN", duplicate: false };
+    return { communication, lead: crm.getLead(leadId)!, dryRun, duplicate: false };
   });
 }
 
