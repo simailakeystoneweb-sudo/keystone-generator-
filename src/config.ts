@@ -64,7 +64,17 @@ export interface Config {
     offer: string;
     bookingUrl: string;
     physicalAddress: string;
+    /** Agency website, linked from every preview's banner and footer. */
+    website: string;
+    phone: string;
   };
+
+  /** Netlify personal access token (previews are deployed as <slug>-preview sites). */
+  netlifyAuthToken: string;
+  /** Optional path to a Chromium binary for screenshots (otherwise Playwright's own). */
+  chromiumPath: string;
+  /** Max Google listing photos downloaded per preview (each is a paid Places request). */
+  previewMaxPlacePhotos: number;
 
   emailProvider: EmailProvider;
   /** OUTREACH_FROM_EMAIL — the address outreach is sent from (must be on a domain verified in Resend). */
@@ -168,7 +178,12 @@ export function loadConfig(): Config {
       ),
       bookingUrl: str("BOOKING_URL"),
       physicalAddress: str("SENDER_PHYSICAL_ADDRESS"),
+      website: str("SENDER_WEBSITE", "https://keystonewebagency.com"),
+      phone: str("SENDER_PHONE"),
     },
+    netlifyAuthToken: str("NETLIFY_AUTH_TOKEN"),
+    chromiumPath: str("PLAYWRIGHT_CHROMIUM_PATH"),
+    previewMaxPlacePhotos: num("PREVIEW_MAX_PLACE_PHOTOS", 3),
 
     emailProvider: (str("EMAIL_PROVIDER", "resend") as EmailProvider),
     outreachFromEmail: str("OUTREACH_FROM_EMAIL"),

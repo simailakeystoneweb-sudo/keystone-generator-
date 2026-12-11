@@ -15,6 +15,7 @@ const lead = (over: Partial<Lead> = {}): Lead => ({
   leadScore: null, scoreBreakdown: null, qualification: null, exclusionReason: null, price: null, contactFormUrl: null,
   contactFormCaptcha: false, noSolicitation: false, sendByHand: false, previewUrl: null, previewPath: null, previewStatus: null,
   previewUpdatedAt: null, followUpAt: null, dealValue: null, monthlyValue: null, slug: null,
+  previewSiteId: null, previewSiteName: null, shots: null,
   ...over,
 });
 const none = () => false;

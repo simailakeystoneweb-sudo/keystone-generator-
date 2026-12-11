@@ -214,6 +214,51 @@ function analysisBlock(a: LeadAnalysis | undefined): string {
   ].join("\n");
 }
 
+// ---------- website previews ----------
+
+/** Everything the preview may say about the business. All of it is verified (Google listing or their own site). */
+export interface PreviewFacts {
+  businessName: string;
+  tradeLabel: string;
+  city: string | null;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  currentWebsite: string | null;
+  googleMapsUrl: string | null;
+  hours: string[];
+  googleRating: number | null;
+  googleReviewCount: number | null;
+  /** Verbatim Google reviews; first names only. */
+  reviews: { firstName: string; rating: number | null; text: string }[];
+  /** Google's own short description, if any. */
+  googleDescription: string | null;
+  /** Text from their current website: their own words, services, history. May be empty. */
+  ownWebsiteText: string;
+  brandColors: string[];
+  /** Image files saved next to index.html, with where they came from. */
+  images: { file: string; role: "logo" | "photo"; source: string }[];
+  /** What their customers usually do: Call, Book, Get a quote… */
+  primaryAction: string;
+}
+
+const PREVIEW_RULES = `Deliverable: ONE complete HTML document (<!doctype html> … </html>) with all CSS in a single <style> block. No JavaScript, no external CSS, fonts, images, icons or frameworks — use a system font stack and inline SVG for icons. It must look professional, modern and specific to this trade, be mobile-first (looks great at 390px wide, no sideways scrolling), and load in under a second.
+
+Sections, in this order:
+1. Header with their name (use the logo image if one is listed) and a tap-to-call button.
+2. Hero: their name, one short line in their own words when their website text has one (otherwise a plain factual line from their trade and city), their best photo if any, and ONE primary button for what customers actually do (use primaryAction; "Call" → tel: link with their number).
+3. Services: only services that appear in ownWebsiteText or googleDescription. If none are stated, write one general sentence about their trade (e.g. "Heating and air conditioning service in Corona") — never list specific services, brands, or specialties they don't mention.
+4. About: only facts from the provided data (city, what they do, details from their own website text). No invented history, years in business, family ownership, team size, licenses, certifications, insurance, awards, warranties, guarantees, prices or response times.
+5. Reviews: up to 3 of the provided Google reviews, quoted verbatim (you may shorten with "…"), each with the reviewer's first name and "Google review". If there are none, omit this section. Never write your own testimonials.
+6. Hours (if provided) and Contact: tap-to-call phone, email as a mailto: link if provided, the address linking to googleMapsUrl. No contact forms.
+7. A final call to action repeating the primary button.
+
+Local SEO: a <title> like "{Business} | {Trade} in {City}, CA", a meta description from the facts, exactly one <h1> with the business name, descriptive alt text on images, and the business name, address and phone written consistently.
+
+Design: build the palette from brandColors (modernised — adjust lightness/contrast for accessibility, WCAG AA text contrast); if none are given, choose tasteful colours suited to the trade. Use only the image files listed in images (by file name, e.g. src="photo-1.jpg"); if there are no photos, use clean shapes, gradients or SVG illustrations in their colours — never a stock photo or a picture of a different business.
+
+Do not add a "preview" banner, a footer credit, robots meta tags or structured data: those are added automatically.`;
+
 // ---------- errors ----------
 
 export class ClaudeNotConfiguredError extends Error {
@@ -236,7 +281,7 @@ type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /** Just the slice of the SDK this service calls, so tests can pass a fake. */
 export interface ClaudeClient {
-  beta: { messages: { parse: Anthropic["beta"]["messages"]["parse"] } };
+  beta: { messages: { parse: Anthropic["beta"]["messages"]["parse"]; stream: Anthropic["beta"]["messages"]["stream"] } };
 }
 
 /** Token usage of one Claude call, reported for cost tracking. */
@@ -403,6 +448,45 @@ export class ClaudeService {
       recommendedAction: out.recommendedAction.trim(),
       shouldPauseSequence: out.shouldPauseSequence || classification !== "OUT_OF_OFFICE",
     };
+  }
+
+  /**
+   * Build a one-page preview website for a business from verified facts only.
+   * Streams (the page is long) and returns the raw HTML, which the caller must run
+   * through sanitizePreviewHtml before saving or deploying it.
+   */
+  async generateWebsitePreview(facts: PreviewFacts, opts: { effort?: Effort } = {}): Promise<{ html: string }> {
+    if (!this.client) throw new ClaudeNotConfiguredError();
+    const system = [
+      `You are the lead web designer at ${this.agency.agencyName}. You build a new, modern one-page website for a local service business, as a concept to show its owner.`,
+      PREVIEW_RULES,
+      UNTRUSTED.replace("<lead>, <analysis>, <history> and <reply>", "<business_facts>"),
+    ].join("\n\n");
+    const user = `<business_facts>\n${JSON.stringify(facts, null, 2)}\n</business_facts>\n\nBuild the page. Reply with only the complete HTML document.`;
+    let msg;
+    try {
+      const stream = this.client.beta.messages.stream({
+        model: this.model,
+        max_tokens: 64000,
+        thinking: { type: "adaptive" },
+        output_config: { effort: opts.effort ?? "high" },
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        system,
+        messages: [{ role: "user", content: user }],
+      });
+      msg = await stream.finalMessage();
+    } catch (err) {
+      if (err instanceof Anthropic.APIError) throw err;
+      throw new ClaudeOutputError(`Preview generation failed: ${err instanceof Error ? err.message.slice(0, 200) : "stream error"}`);
+    }
+    this.reportUsage("generateWebsitePreview", msg);
+    if (msg.stop_reason === "refusal") throw new ClaudeOutputError("Claude declined to build this preview.");
+    if (msg.stop_reason === "max_tokens") throw new ClaudeOutputError("The preview page was cut off; try again.");
+    const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const html = /<!doctype html[\s\S]*<\/html>/i.exec(text)?.[0] ?? /<html[\s\S]*<\/html>/i.exec(text)?.[0];
+    if (!html) throw new ClaudeOutputError("Claude didn't return an HTML page; try again.");
+    return { html };
   }
 
   private async call<T extends z.ZodType>(schema: T, req: { operation: string; effort: Effort; system: string; user: string }): Promise<z.output<T>> {

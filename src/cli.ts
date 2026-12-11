@@ -12,6 +12,10 @@ import { createApp } from "./web/server.js";
 import { CampaignManager } from "./campaigns/manager.js";
 import { PlacesClient } from "./campaigns/places.js";
 import { claudeCost, loadPriceTable, type PriceTable } from "./campaigns/usage.js";
+import path from "node:path";
+import { PreviewService } from "./previews/builder.js";
+import { NetlifyClient } from "./previews/netlify.js";
+import { Screenshotter } from "./previews/screenshots.js";
 
 const HELP = `keystone — lead generation & outreach pipeline
 
@@ -43,6 +47,8 @@ export interface AppContext {
   campaigns: CampaignManager;
   places: PlacesClient | null;
   prices: PriceTable;
+  previews: PreviewService;
+  screenshots: Screenshotter;
 }
 
 /** Wire everything once. API keys stay in this process; usage of every paid API is recorded with its estimated cost. */
@@ -76,8 +82,13 @@ export function build(cfg: Config): AppContext {
     sms: createSmsSender(cfg),
     prices,
   });
-  const campaigns = new CampaignManager(crm, cfg, places);
-  return { cfg, crm, pipeline, claude, campaigns, places, prices };
+  const screenshots = new Screenshotter(path.join(cfg.dataDir, "shots"), cfg.chromiumPath || undefined);
+  const netlify = cfg.netlifyAuthToken
+    ? new NetlifyClient({ token: cfg.netlifyAuthToken, onRequest: (op) => crm.recordUsage({ provider: "NETLIFY", operation: op, costUsd: 0 }) })
+    : null;
+  const previews = new PreviewService({ crm, cfg, claude, places, netlify, screenshots });
+  const campaigns = new CampaignManager(crm, cfg, places, { screenshotSite: (lead) => previews.screenshotOldSite(lead) });
+  return { cfg, crm, pipeline, claude, campaigns, places, prices, previews, screenshots };
 }
 
 async function main() {
@@ -210,7 +221,7 @@ async function main() {
     case "serve": {
       const localOnly = ["127.0.0.1", "localhost", "::1"].includes(cfg.host);
       if (!localOnly && !cfg.dashboardToken) throw new Error(`HOST=${cfg.host} exposes the dashboard to your network; set DASHBOARD_TOKEN first.`);
-      const app = createApp(cfg, p, claude, ctx.campaigns);
+      const app = createApp(cfg, p, claude, ctx.campaigns, ctx.previews);
       app.listen(cfg.port, cfg.host, () => {
         print(`Dashboard: http://localhost:${cfg.port} (listening on ${cfg.host})  (public: ${cfg.publicBaseUrl})${cfg.dryRun ? "  [DRY RUN]" : ""}`);
         print(claude ? `Claude: ${cfg.anthropicModel}` : "Claude: not configured (set ANTHROPIC_API_KEY) — AI buttons will be disabled.");

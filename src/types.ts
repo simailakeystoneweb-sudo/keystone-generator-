@@ -86,6 +86,15 @@ export interface LeadAnalysisRecord {
   analyzedAt?: string;
 }
 
+export interface LeadShots {
+  oldDesktop?: string;
+  oldMobile?: string;
+  previewDesktop?: string;
+  previewMobile?: string;
+  liveDesktop?: string;
+  liveMobile?: string;
+}
+
 export interface LeadReview {
   firstName: string;
   rating: number | null;
@@ -253,6 +262,10 @@ export interface Lead {
   dealValue: number | null;
   monthlyValue: number | null;
   slug: string | null;
+  previewSiteId: string | null;
+  previewSiteName: string | null;
+  /** Screenshot file paths: old site and preview, desktop and phone. */
+  shots: LeadShots | null;
   createdAt: string;
   updatedAt: string;
 }

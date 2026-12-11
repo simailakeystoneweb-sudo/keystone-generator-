@@ -189,7 +189,12 @@ export class CampaignRunner {
       contactFormCaptcha: contact?.captcha ?? false,
       noSolicitation: contact?.noSolicitation ?? false,
     });
-    if (this.deps.screenshotSite && p.website) await this.deps.screenshotSite(crm.getLead(lead.id)!).catch(() => undefined);
+    let audited = audit;
+    if (this.deps.screenshotSite && p.website) {
+      // A real browser adds what a plain fetch can't see (sideways scrolling, slow first paint, broken images).
+      await this.deps.screenshotSite(crm.getLead(lead.id)!).catch(() => undefined);
+      audited = crm.getLead(lead.id)!.audit ?? audit;
+    }
 
     if (contact?.noSolicitation) {
       exclude("site says no solicitation");
@@ -197,7 +202,7 @@ export class CampaignRunner {
       crm.setStatus(lead.id, "skipped", "website says no solicitation (rule 3)");
       return;
     }
-    const web = websiteOpportunityPoints(p.website, audit);
+    const web = websiteOpportunityPoints(p.website, audited);
     if (p.website && audit.reachable && web.points <= cfg.campaigns.strongSiteMaxPoints) {
       exclude("already has a strong website");
       crm.updateLead(lead.id, { qualification: "EXCLUDED", exclusionReason: `strong website (${web.points}/30 improvement points)` });
@@ -208,7 +213,7 @@ export class CampaignRunner {
     const base = {
       industry,
       website: p.website,
-      audit,
+      audit: audited,
       rating: p.rating,
       reviewCount: p.reviewCount,
       phone: p.phone,

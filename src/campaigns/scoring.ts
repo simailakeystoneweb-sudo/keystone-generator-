@@ -34,7 +34,7 @@ export interface ScoreBreakdown {
 
 /** Points per website problem the audit finds. Capped at 30. */
 const PROBLEM_POINTS: Record<string, number> = {
-  http_error: 8, not_mobile_friendly: 7, no_https: 5, slow_load: 4, legacy_markup: 4, outdated_copyright: 3, heavy_page: 2,
+  http_error: 8, not_mobile_friendly: 7, scrolls_sideways: 5, no_https: 5, slow_first_paint: 4, broken_images: 3, slow_load: 4, legacy_markup: 4, outdated_copyright: 3, heavy_page: 2,
   images_missing_alt: 1, missing_title: 1, weak_title: 1, missing_meta_description: 1, missing_h1: 1,
   no_click_to_call: 2, no_contact_form: 2, site_builder: 2, no_online_booking: 1, no_analytics: 1, no_schema: 1, no_social_proof: 1,
   no_social_links: 0,

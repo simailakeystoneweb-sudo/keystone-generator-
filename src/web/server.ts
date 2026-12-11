@@ -6,6 +6,8 @@ import type { Config } from "../config.js";
 import type { Pipeline } from "../pipeline.js";
 import type { ClaudeService } from "../ai/claude.js";
 import type { CampaignManager } from "../campaigns/manager.js";
+import type { PreviewService } from "../previews/builder.js";
+import { createPreviewApiRouter, mountPreviewStatic } from "./previewRoutes.js";
 import { createAiRouter } from "./aiRoutes.js";
 import { createSendRouter } from "./sendRoutes.js";
 import { apiGuard, requireToken } from "./security.js";
@@ -20,7 +22,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 /** Log (never throw from) background reply classification started by a webhook. */
 const background = (what: string, p: Promise<unknown>) => p.catch((err) => console.error(`[${what}]`, err));
 
-export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService | null = null, campaigns: CampaignManager | null = null): express.Express {
+export function createApp(
+  cfg: Config,
+  pipeline: Pipeline,
+  claude: ClaudeService | null = null,
+  campaigns: CampaignManager | null = null,
+  previews: PreviewService | null = null,
+): express.Express {
   const app = express();
   const crm = pipeline.crm;
   // Only trust X-Forwarded-* when explicitly behind a proxy; otherwise clients could spoof their IP.
@@ -139,6 +147,7 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
   app.get("/", (_req, res) => {
     res.type("html").send(readFileSync(path.join(here, "dashboard.html"), "utf8"));
   });
+  mountPreviewStatic(app, cfg);
   app.get("/leads/:id", (_req, res) => {
     res.type("html").send(readFileSync(path.join(here, "lead.html"), "utf8"));
   });
@@ -203,6 +212,8 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
   api.use("/ai", createAiRouter(cfg, pipeline, claude));
   // Email/SMS sending (Resend/Twilio keys stay on the server) + contact preferences.
   api.use(createSendRouter(cfg, pipeline));
+  // Preview websites: build (Claude) and deploy (Netlify).
+  api.use(createPreviewApiRouter(cfg, crm, previews));
 
   app.use("/api", api);
 

@@ -21,7 +21,7 @@ import type {
 } from "../types.js";
 import { PIPELINE } from "../types.js";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS leads (
@@ -210,6 +210,9 @@ function rowToLead(r: Row): Lead {
     dealValue: r.deal_value == null ? null : Number(r.deal_value),
     monthlyValue: r.monthly_value == null ? null : Number(r.monthly_value),
     slug: (r.slug as string) ?? null,
+    previewSiteId: (r.preview_site_id as string) ?? null,
+    previewSiteName: (r.preview_site_name as string) ?? null,
+    shots: json(r.shots_json),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
@@ -283,10 +286,11 @@ const PLAIN_COLUMNS: Record<string, string> = {
   leadScore: "lead_score", qualification: "qualification", exclusionReason: "exclusion_reason", contactFormUrl: "contact_form_url",
   previewUrl: "preview_url", previewPath: "preview_path", previewStatus: "preview_status", previewUpdatedAt: "preview_updated_at",
   followUpAt: "follow_up_at", dealValue: "deal_value", monthlyValue: "monthly_value", slug: "slug",
+  previewSiteId: "preview_site_id", previewSiteName: "preview_site_name",
 };
 const JSON_COLUMNS: Record<string, string> = {
   audit: "audit_json", analysis: "analysis_json", hours: "hours_json", reviews: "reviews_json", photos: "photos_json",
-  scoreBreakdown: "score_breakdown_json", price: "price_json",
+  scoreBreakdown: "score_breakdown_json", price: "price_json", shots: "shots_json",
 };
 const BOOL_COLUMNS: Record<string, string> = {
   smsConsent: "sms_consent", contactFormCaptcha: "contact_form_captcha", noSolicitation: "no_solicitation", sendByHand: "send_by_hand",
@@ -299,7 +303,7 @@ export type LeadPatch = Partial<
     | "smsConsent" | "notes" | "rating" | "reviewCount" | "category" | "googleMapsUrl" | "lat" | "lng" | "distanceMiles" | "hours"
     | "reviews" | "photos" | "leadScore" | "scoreBreakdown" | "qualification" | "exclusionReason" | "price" | "contactFormUrl"
     | "contactFormCaptcha" | "noSolicitation" | "sendByHand" | "previewUrl" | "previewPath" | "previewStatus" | "previewUpdatedAt"
-    | "followUpAt" | "dealValue" | "monthlyValue" | "slug"
+    | "followUpAt" | "dealValue" | "monthlyValue" | "slug" | "previewSiteId" | "previewSiteName" | "shots"
   >
 >;
 
@@ -427,6 +431,12 @@ export class CRM {
             CREATE INDEX IF NOT EXISTS communications_lead_idx ON communications(lead_id);
           `);
         }
+      }
+      if (version < 4) {
+        // v4: Netlify site per preview + screenshot paths
+        add("preview_site_id", "TEXT");
+        add("preview_site_name", "TEXT");
+        add("shots_json", "TEXT");
       }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
