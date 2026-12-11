@@ -12,6 +12,7 @@ import { createApp } from "./web/server.js";
 import { CampaignManager } from "./campaigns/manager.js";
 import { PlacesClient } from "./campaigns/places.js";
 import { claudeCost, loadPriceTable, type PriceTable } from "./campaigns/usage.js";
+import { CsvMirror, writeLeadsCsv } from "./campaigns/export.js";
 import path from "node:path";
 import { PreviewService } from "./previews/builder.js";
 import { NetlifyClient } from "./previews/netlify.js";
@@ -34,6 +35,13 @@ Usage: keystone <command> [options]
   run [--industry X --city Y] [--no-send]             Run every stage end to end
   stage --id N --to <interested|booked|closed|lost>   Move a lead manually
   leads [--status S]                                  List leads
+  preview --id N                                      Build the preview website (data/sites/<slug>) + screenshots
+  deploy --id N                                       Deploy it to Netlify as <slug>-preview (noindex) and check it loads
+  outreach --id N                                     Draft email, SMS, contact-form note, follow-ups, call script (unapproved)
+  follow-ups                                          Leads past their follow-up date with no reply, with follow-up drafts
+  form-sent --id N [--url U] [--screenshot path]      Record an approved contact-form submission
+  form-blocked --id N --reason captcha|no-form        Mark a lead "send by hand"
+  export                                              Write data/leads.csv
   stats                                               Pipeline counts
   serve [--send-every 15]                             Dashboard + webhooks (+ send due messages every N minutes)
 
@@ -117,6 +125,8 @@ async function main() {
       "max-searches": { type: "string" },
       "max-cost": { type: "string" },
       name: { type: "string" },
+      url: { type: "string" },
+      screenshot: { type: "string" },
     },
   });
   if (!cmd || cmd === "help" || cmd === "--help") return console.log(HELP);
@@ -215,12 +225,60 @@ async function main() {
       print(`Estimated API cost: $${done.stats.costUsd.toFixed(2)}`);
       break;
     }
+    case "preview": {
+      if (!id) throw new Error("--id is required");
+      const { dir, lead } = await ctx.previews.build(id);
+      print(`Preview for ${lead.businessName}: ${dir}/index.html`);
+      if (lead.shots?.previewMobile) print(`Screenshots: ${lead.shots.previewDesktop}, ${lead.shots.previewMobile}`);
+      break;
+    }
+    case "deploy": {
+      if (!id) throw new Error("--id is required");
+      const { url } = await ctx.previews.deploy(id);
+      print(`Live (noindex): ${url}`);
+      break;
+    }
+    case "outreach": {
+      if (!id) throw new Error("--id is required");
+      const d = await p.draftOutreach(id);
+      print(`Draft #${d.id} (NOT approved, nothing sent)\n\n--- Email: ${d.emailSubject}\n${d.emailBody}\n\n--- Contact form\n${d.formBody}\n\n--- SMS\n${d.smsBody}\n\n--- Follow-up email: ${d.followUpEmailSubject}\n${d.followUpEmailBody}\n\n--- Follow-up SMS\n${d.followUpSmsBody}\n\n--- Call script\n${d.callScript}`);
+      break;
+    }
+    case "follow-ups": {
+      const due = p.followUpsDue();
+      if (!due.length) print("No follow-ups due.");
+      for (const { lead, draft } of due) {
+        print(`\n#${lead.id} ${lead.businessName} — follow-up due ${lead.followUpAt?.slice(0, 10)}\nEmail: ${draft?.followUpEmailSubject ?? "(no draft)"}\n${draft?.followUpEmailBody ?? ""}\nSMS: ${draft?.followUpSmsBody ?? ""}`);
+      }
+      break;
+    }
+    case "form-sent": {
+      if (!id) throw new Error("--id is required");
+      const draft = ctx.crm.latestDraft(id);
+      const r = p.recordForm({ leadId: id, outcome: "SENT", body: draft?.formBody, formUrl: values.url, screenshotPath: values.screenshot });
+      print(`Recorded contact-form send for #${id}; follow-up due ${r.lead.followUpAt?.slice(0, 10) ?? "n/a"}`);
+      break;
+    }
+    case "form-blocked": {
+      if (!id) throw new Error("--id is required");
+      const outcome = values.reason === "captcha" ? "CAPTCHA" : "NO_FORM";
+      p.recordForm({ leadId: id, outcome, formUrl: values.url, note: values.note });
+      print(`#${id} marked "send by hand" (${outcome === "CAPTCHA" ? "CAPTCHA" : "no contact form"})`);
+      break;
+    }
+    case "export": {
+      print(`Wrote ${writeLeadsCsv(ctx.crm, cfg.dataDir)}`);
+      break;
+    }
     case "stats":
       print(p.crm.stats());
       break;
     case "serve": {
       const localOnly = ["127.0.0.1", "localhost", "::1"].includes(cfg.host);
       if (!localOnly && !cfg.dashboardToken) throw new Error(`HOST=${cfg.host} exposes the dashboard to your network; set DASHBOARD_TOKEN first.`);
+      const mirror = new CsvMirror(ctx.crm, cfg.dataDir);
+      mirror.sync(true);
+      mirror.start();
       const app = createApp(cfg, p, claude, ctx.campaigns, ctx.previews);
       app.listen(cfg.port, cfg.host, () => {
         print(`Dashboard: http://localhost:${cfg.port} (listening on ${cfg.host})  (public: ${cfg.publicBaseUrl})${cfg.dryRun ? "  [DRY RUN]" : ""}`);
@@ -251,6 +309,8 @@ async function main() {
       console.log(HELP);
       process.exitCode = 1;
   }
+  new CsvMirror(ctx.crm, cfg.dataDir).sync(true); // keep data/leads.csv current after every command
+  await ctx.screenshots.close();
   p.crm.close();
 }
 

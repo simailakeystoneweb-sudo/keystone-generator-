@@ -8,6 +8,7 @@ import type { ClaudeService } from "../ai/claude.js";
 import type { CampaignManager } from "../campaigns/manager.js";
 import type { PreviewService } from "../previews/builder.js";
 import { createPreviewApiRouter, mountPreviewStatic } from "./previewRoutes.js";
+import { createCampaignRouter } from "./campaignRoutes.js";
 import { createAiRouter } from "./aiRoutes.js";
 import { createSendRouter } from "./sendRoutes.js";
 import { apiGuard, requireToken } from "./security.js";
@@ -202,7 +203,11 @@ export function createApp(
     const id = Number(req.params.id);
     if (!crm.getLead(id)) throw new Error("lead not found");
     const pick = (k: string) => (typeof req.body?.[k] === "string" ? String(req.body[k]).slice(0, 10000) : undefined);
-    const patch = { emailSubject: pick("emailSubject"), emailBody: pick("emailBody"), smsBody: pick("smsBody") };
+    const patch = {
+      emailSubject: pick("emailSubject"), emailBody: pick("emailBody"), smsBody: pick("smsBody"), formBody: pick("formBody"),
+      followUpEmailSubject: pick("followUpEmailSubject"), followUpEmailBody: pick("followUpEmailBody"),
+      followUpSmsBody: pick("followUpSmsBody"), callScript: pick("callScript"),
+    };
     const draft = crm.latestDraft(id);
     if (draft) return crm.updateDraft(draft.id, patch);
     return crm.saveDraft(id, { emailSubject: patch.emailSubject ?? "", emailBody: patch.emailBody ?? "", smsBody: patch.smsBody ?? "", reasoning: "" });
@@ -214,6 +219,8 @@ export function createApp(
   api.use(createSendRouter(cfg, pipeline));
   // Preview websites: build (Claude) and deploy (Netlify).
   api.use(createPreviewApiRouter(cfg, crm, previews));
+  // Campaigns, lead tracker, outreach drafting/recording, revenue, costs, CSV export.
+  api.use(createCampaignRouter(cfg, pipeline, campaigns));
 
   app.use("/api", api);
 

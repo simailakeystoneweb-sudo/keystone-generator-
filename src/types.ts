@@ -29,12 +29,14 @@ export type Channel = "email" | "sms";
 // ---------- communications (stored with these exact uppercase values) ----------
 
 export type CommDirection = "OUTBOUND" | "INBOUND";
-export type CommChannel = "EMAIL" | "SMS";
+/** FORM = a message sent through the business's own website contact form. */
+export type CommChannel = "EMAIL" | "SMS" | "FORM";
+export type OutreachKind = "INITIAL" | "FOLLOW_UP" | "REPLY";
 export type CommProvider = "RESEND" | "GMAIL" | "TWILIO" | "DRY_RUN" | "MANUAL" | "INBOUND_HOOK";
 export type CommStatus = "QUEUED" | "SENT" | "DELIVERED" | "FAILED" | "BOUNCED" | "RECEIVED";
 
 export const toCommChannel = (c: Channel): CommChannel => (c === "email" ? "EMAIL" : "SMS");
-export const fromCommChannel = (c: CommChannel): Channel => (c === "EMAIL" ? "email" : "sms");
+export const fromCommChannel = (c: Exclude<CommChannel, "FORM">): Channel => (c === "EMAIL" ? "email" : "sms");
 
 /** Per-channel delivery state on the lead. null = never sent on this channel. */
 export type EmailStatus = "SENT" | "DELIVERED" | "BOUNCED" | "COMPLAINED";
@@ -68,6 +70,8 @@ export interface Communication {
   status: CommStatus;
   error: string | null;
   classification: ReplyClassificationRecord | null;
+  /** Outbound only: first message, the one allowed follow-up, or a reply in a conversation the lead started. */
+  kind: OutreachKind | null;
   /** When the provider accepted it (outbound) or we received it (inbound). */
   sentAt: string | null;
   createdAt: string;
@@ -93,6 +97,8 @@ export interface LeadShots {
   previewMobile?: string;
   liveDesktop?: string;
   liveMobile?: string;
+  /** Confirmation page after a contact-form submission. */
+  formSent?: string;
 }
 
 export interface LeadReview {
@@ -280,4 +286,13 @@ export interface Draft {
   approved: boolean;
   decision: string | null;
   createdAt: string;
+  /** Contact-form note (2–4 sentences, preview link on its own line). */
+  formBody: string;
+  followUpEmailSubject: string;
+  followUpEmailBody: string;
+  followUpSmsBody: string;
+  /** Talking points for a phone call (leads with no email or usable form). */
+  callScript: string;
+  /** The preview link these messages point to. */
+  previewUrl: string | null;
 }

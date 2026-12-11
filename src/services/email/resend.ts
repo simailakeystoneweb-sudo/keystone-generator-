@@ -17,6 +17,7 @@ import {
 import type { Communication, Lead } from "../../types.js";
 import { applyDeliveryUpdate } from "../delivery.js";
 import { contactable, notContactable, ProviderSendError, SendRejectedError, withSendLock, type Contactability } from "../errors.js";
+import { requireOutreachAllowance } from "../outreach.js";
 
 // ---------- transport ----------
 
@@ -162,6 +163,8 @@ export async function sendLeadEmail(input: SendLeadEmailInput, deps: LeadEmailDe
   if (!check.ok) throw new SendRejectedError(check.code!, check.message);
   // The address must be the lead's own — the API can't be used to email arbitrary people.
   if (email !== lead.email!.trim().toLowerCase()) throw new SendRejectedError("EMAIL_MISMATCH", "That email address doesn't match this lead's email.");
+  // Rule 2/3: one first message + one follow-up per business, never if it says no solicitation.
+  const kind = requireOutreachAllowance(crm, cfg, lead);
   if (!sender) throw new SendRejectedError("NOT_CONFIGURED", "Email sending is not configured (set RESEND_API_KEY).");
   const config = emailConfigProblem(cfg, sender);
   if (config) throw new SendRejectedError("NOT_CONFIGURED", config);
@@ -210,10 +213,11 @@ export async function sendLeadEmail(input: SendLeadEmailInput, deps: LeadEmailDe
         body: text,
         status: "SENT",
         sentAt,
+        kind,
       });
       // A dry run is recorded for review but never counts as contact: the lead's status,
       // email_status and last_contacted_at only change when something was really delivered.
-      if (!dryRun) crm.markContacted(leadId, "EMAIL", sentAt);
+      if (!dryRun) crm.markContacted(leadId, "EMAIL", sentAt, { kind, followUpDays: cfg.outreach.followUpDays });
       crm.logEvent(leadId, dryRun ? "email.dry_run" : "email.sent", `${result.provider} ${result.providerMessageId ?? ""}`.trim());
       return c;
     });

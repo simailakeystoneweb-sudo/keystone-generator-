@@ -21,7 +21,7 @@ import type {
 } from "../types.js";
 import { PIPELINE } from "../types.js";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS leads (
@@ -229,6 +229,12 @@ function rowToDraft(r: Row): Draft {
     approved: Boolean(r.approved),
     decision: (r.decision as string) ?? null,
     createdAt: String(r.created_at),
+    formBody: String(r.form_body ?? ""),
+    followUpEmailSubject: String(r.followup_email_subject ?? ""),
+    followUpEmailBody: String(r.followup_email_body ?? ""),
+    followUpSmsBody: String(r.followup_sms_body ?? ""),
+    callScript: String(r.call_script ?? ""),
+    previewUrl: (r.preview_url as string) ?? null,
   };
 }
 
@@ -249,6 +255,7 @@ function rowToCommunication(r: Row): Communication {
     status: r.status as CommStatus,
     error: (r.error as string) ?? null,
     classification: r.classification_json ? (JSON.parse(String(r.classification_json)) as ReplyClassificationRecord) : null,
+    kind: (r.kind as Communication["kind"]) ?? null,
     sentAt: (r.sent_at as string) ?? null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -276,6 +283,7 @@ export interface NewCommunication {
   status: CommStatus;
   error?: string | null;
   classification?: ReplyClassificationRecord | null;
+  kind?: Communication["kind"];
   sentAt?: string | null;
 }
 
@@ -306,6 +314,22 @@ export type LeadPatch = Partial<
     | "followUpAt" | "dealValue" | "monthlyValue" | "slug" | "previewSiteId" | "previewSiteName" | "shots"
   >
 >;
+
+export type EditableDraftField =
+  | "emailSubject" | "emailBody" | "smsBody" | "formBody" | "followUpEmailSubject" | "followUpEmailBody" | "followUpSmsBody" | "callScript";
+
+export interface DraftContent {
+  emailSubject: string;
+  emailBody: string;
+  smsBody: string;
+  reasoning: string;
+  formBody?: string;
+  followUpEmailSubject?: string;
+  followUpEmailBody?: string;
+  followUpSmsBody?: string;
+  callScript?: string;
+  previewUrl?: string | null;
+}
 
 export interface ContactPreferencesPatch {
   emailOptOut?: boolean;
@@ -437,6 +461,28 @@ export class CRM {
         add("preview_site_id", "TEXT");
         add("preview_site_name", "TEXT");
         add("shots_json", "TEXT");
+      }
+      if (version < 5) {
+        // v5: full outreach package on drafts, outreach kind on communications
+        const dcols = new Set((this.db.prepare("PRAGMA table_info(drafts)").all() as Row[]).map((r) => String(r.name)));
+        for (const [name, type] of [
+          ["form_body", "TEXT NOT NULL DEFAULT ''"], ["followup_email_subject", "TEXT NOT NULL DEFAULT ''"],
+          ["followup_email_body", "TEXT NOT NULL DEFAULT ''"], ["followup_sms_body", "TEXT NOT NULL DEFAULT ''"],
+          ["call_script", "TEXT NOT NULL DEFAULT ''"], ["preview_url", "TEXT"],
+        ] as const) {
+          if (!dcols.has(name)) this.db.exec(`ALTER TABLE drafts ADD COLUMN ${name} ${type}`);
+        }
+        const ccols = new Set((this.db.prepare("PRAGMA table_info(communications)").all() as Row[]).map((r) => String(r.name)));
+        if (!ccols.has("kind")) {
+          this.db.exec("ALTER TABLE communications ADD COLUMN kind TEXT");
+          // Existing outbound history: first live message per lead was the initial one, later ones follow-ups.
+          this.db.exec(`
+            UPDATE communications SET kind = CASE
+              WHEN id = (SELECT MIN(c2.id) FROM communications c2 WHERE c2.lead_id = communications.lead_id AND c2.direction = 'OUTBOUND'
+                         AND c2.status != 'FAILED' AND c2.provider != 'DRY_RUN') THEN 'INITIAL' ELSE 'FOLLOW_UP' END
+            WHERE direction = 'OUTBOUND' AND status != 'FAILED' AND provider != 'DRY_RUN';
+          `);
+        }
       }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
@@ -651,13 +697,22 @@ export class CRM {
     return this.getLead(id)!;
   }
 
-  /** After a successful send: delivery status SENT, last_contacted_at, and first contact moves the stage to "sent". */
-  markContacted(id: number, channel: CommChannel, atIso: string): void {
+  /**
+   * After a successful send: delivery status SENT, last_contacted_at, first contact moves the
+   * stage to "sent", and the follow-up date is set (first message) or cleared (follow-up sent).
+   */
+  markContacted(id: number, channel: CommChannel, atIso: string, opts: { kind?: Communication["kind"]; followUpDays?: number } = {}): void {
     this.tx(() => {
-      const col = channel === "EMAIL" ? "email_status" : "sms_status";
+      const col = channel === "EMAIL" ? "email_status = 'SENT', " : channel === "SMS" ? "sms_status = 'SENT', " : "";
       this.db
-        .prepare(`UPDATE leads SET ${col} = 'SENT', last_contacted_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
+        .prepare(`UPDATE leads SET ${col}last_contacted_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
         .run(atIso, id);
+      if (opts.kind === "INITIAL" && opts.followUpDays) {
+        const due = new Date(new Date(atIso).getTime() + opts.followUpDays * 86_400_000).toISOString();
+        this.db.prepare("UPDATE leads SET follow_up_at = ? WHERE id = ?").run(due, id);
+      } else if (opts.kind === "FOLLOW_UP") {
+        this.db.prepare("UPDATE leads SET follow_up_at = NULL WHERE id = ?").run(id);
+      }
       const lead = this.getLead(id)!;
       if (PRE_CONTACT_STAGES.includes(lead.status)) this.setStatus(id, "sent", `contacted by ${channel}`);
     });
@@ -673,10 +728,10 @@ export class CRM {
     this.db.prepare(`UPDATE leads SET ${col} = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`).run(status, id);
   }
 
-  /** Any reply: mark replied and pause automated follow-ups. */
+  /** Any reply: mark replied, pause automated follow-ups and clear the follow-up date. */
   markReplied(id: number): void {
     this.db
-      .prepare("UPDATE leads SET replied = 1, sequence_paused = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .prepare("UPDATE leads SET replied = 1, sequence_paused = 1, follow_up_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
       .run(id);
   }
 
@@ -707,10 +762,16 @@ export class CRM {
 
   // ---------- drafts ----------
 
-  saveDraft(leadId: number, d: { emailSubject: string; emailBody: string; smsBody: string; reasoning: string }): Draft {
+  saveDraft(leadId: number, d: DraftContent): Draft {
     const res = this.db
-      .prepare("INSERT INTO drafts (lead_id, email_subject, email_body, sms_body, reasoning) VALUES (?, ?, ?, ?, ?)")
-      .run(leadId, d.emailSubject, d.emailBody, d.smsBody, d.reasoning);
+      .prepare(
+        `INSERT INTO drafts (lead_id, email_subject, email_body, sms_body, reasoning, form_body, followup_email_subject, followup_email_body,
+           followup_sms_body, call_script, preview_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        leadId, d.emailSubject, d.emailBody, d.smsBody, d.reasoning, d.formBody ?? "", d.followUpEmailSubject ?? "", d.followUpEmailBody ?? "",
+        d.followUpSmsBody ?? "", d.callScript ?? "", d.previewUrl ?? null,
+      );
     this.logEvent(leadId, "draft.created", `draft ${res.lastInsertRowid}`);
     return this.getDraft(Number(res.lastInsertRowid))!;
   }
@@ -725,12 +786,16 @@ export class CRM {
     return r ? rowToDraft(r) : null;
   }
 
-  updateDraft(id: number, patch: Partial<Pick<Draft, "emailSubject" | "emailBody" | "smsBody">>): Draft {
+  updateDraft(id: number, patch: Partial<Pick<Draft, EditableDraftField>>): Draft {
     const d = this.getDraft(id);
     if (!d) throw new Error(`draft ${id} not found`);
+    const v = { ...d, ...Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined)) } as Draft;
     this.db
-      .prepare("UPDATE drafts SET email_subject = ?, email_body = ?, sms_body = ? WHERE id = ?")
-      .run(patch.emailSubject ?? d.emailSubject, patch.emailBody ?? d.emailBody, patch.smsBody ?? d.smsBody, id);
+      .prepare(
+        `UPDATE drafts SET email_subject = ?, email_body = ?, sms_body = ?, form_body = ?, followup_email_subject = ?, followup_email_body = ?,
+           followup_sms_body = ?, call_script = ? WHERE id = ?`,
+      )
+      .run(v.emailSubject, v.emailBody, v.smsBody, v.formBody, v.followUpEmailSubject, v.followUpEmailBody, v.followUpSmsBody, v.callScript, id);
     return this.getDraft(id)!;
   }
 
@@ -744,8 +809,8 @@ export class CRM {
     const res = this.db
       .prepare(
         `INSERT INTO communications (lead_id, draft_id, campaign_id, direction, channel, provider, provider_message_id, idempotency_key,
-           recipient, sender, subject, body, status, error, classification_json, sent_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           recipient, sender, subject, body, status, error, classification_json, sent_at, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         c.leadId,
@@ -764,6 +829,7 @@ export class CRM {
         c.error ?? null,
         c.classification ? JSON.stringify(c.classification) : null,
         c.sentAt ?? null,
+        c.kind ?? null,
       );
     return this.getCommunication(Number(res.lastInsertRowid))!;
   }

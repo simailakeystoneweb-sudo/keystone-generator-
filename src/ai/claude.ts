@@ -106,7 +106,7 @@ export const FollowUpInput = z.object({
   /** 1 = first follow-up after the initial message. */
   followUpNumber: z.number().int().min(1).max(10).optional().default(1),
   previousMessages: z
-    .array(z.object({ channel: z.enum(["EMAIL", "SMS"]), direction: z.enum(["OUTBOUND", "INBOUND"]), subject: optText(300), body: text(6000), sentAt: optText(40) }))
+    .array(z.object({ channel: z.enum(["EMAIL", "SMS", "FORM"]), direction: z.enum(["OUTBOUND", "INBOUND"]), subject: optText(300), body: text(6000), sentAt: optText(40) }))
     .max(20)
     .optional()
     .default([]),
@@ -213,6 +213,55 @@ function analysisBlock(a: LeadAnalysis | undefined): string {
     "</analysis>",
   ].join("\n");
 }
+
+// ---------- outreach package ----------
+
+export interface SenderProfile {
+  name: string;
+  title: string;
+  agency: string;
+  email: string;
+  phone: string;
+  website: string;
+}
+
+export interface OutreachInput {
+  lead: z.input<typeof ContactInput>;
+  analysis?: LeadAnalysis;
+  /** Public preview link (must appear in every message). */
+  previewUrl: string;
+  /** The top concrete problems with their current site (or "no website"). */
+  topProblems: string[];
+  /** Verified specifics to personalise with: review snippets, Google description… */
+  specifics: string[];
+  sender: SenderProfile;
+}
+
+const OutreachOutput = z.object({
+  email: z.object({ subject: z.string(), body: z.string() }),
+  sms: z.string().describe("Under 300 characters including the preview link. No opt-out text (added automatically)."),
+  contactForm: z.string().describe("2 to 4 sentences, preview link on its own line, ending with the sender's first name."),
+  followUpEmail: z.object({ subject: z.string(), body: z.string() }),
+  followUpSms: z.string(),
+  callScript: z.string().describe("Short talking points for a phone call, as plain lines."),
+});
+export type OutreachPackage = z.infer<typeof OutreachOutput>;
+
+const OUTREACH_RULES = `Write outreach for {agency}. The goal: show the owner a free preview of a new website we built for them, honestly and briefly.
+
+Everywhere:
+- Say who is writing ({sender_name}, {agency}) and why, near the start. Never pretend to be a customer or to have used their business.
+- Mention ONE specific, real thing about them from <business_facts> (a detail from a review, their city or neighbourhood, a service they list, a problem with their current site). Never invent facts, reviews, prices, awards or results.
+- Conversational, professional, concise. No hype, no discounts, no deadlines, no fake urgency, no exclamation marks, no emojis.
+- Include the preview link exactly as given.
+
+Pieces:
+- email: subject (short, specific, no clickbait) + body of 60–120 words with the preview link on its own line, ending with the sender's name, title, agency, phone and website. Do not add an unsubscribe line (added automatically).
+- sms: one short text (under 300 characters including the link). Start with who you are. Plain, human.
+- contactForm: a website contact-form note of 2–4 sentences: who you are, that you made them a new version of their website, the preview link on its own line, one specific real detail, and end with the sender's first name on its own line.
+- followUpEmail: a short, polite follow-up (40–80 words) for someone who didn't reply after about a week. Add one small new angle; make it easy to say no; preview link again.
+- followUpSms: a short follow-up text (under 240 characters including the link).
+- callScript: 4–7 short lines of talking points for calling the owner (intro, why you're calling, the preview, offer to text the link, polite close). Not a word-for-word script.`;
 
 // ---------- website previews ----------
 
@@ -450,6 +499,31 @@ export class ClaudeService {
     };
   }
 
+  /** All outreach for one business in one call: email, SMS, contact-form note, follow-ups and a call script. */
+  async generateOutreachPackage(input: OutreachInput): Promise<OutreachPackage> {
+    const lead = ContactInput.parse(input.lead);
+    const s = input.sender;
+    const system = [
+      OUTREACH_RULES.replaceAll("{agency}", s.agency).replaceAll("{sender_name}", s.name),
+      `Sender: ${s.name}, ${s.title}, ${s.agency}. Email ${s.email || "(none)"}, phone ${s.phone || "(none)"}, website ${s.website}.`,
+      UNTRUSTED.replace("<lead>, <analysis>, <history> and <reply>", "<lead>, <analysis> and <business_facts>"),
+    ].join("\n\n");
+    const facts = [
+      "<business_facts>",
+      `preview_link: ${input.previewUrl}`,
+      `top_problems_with_current_site:\n${input.topProblems.map((p) => `- ${p}`).join("\n") || "(none recorded)"}`,
+      `verified_specifics:\n${input.specifics.map((p) => `- ${p}`).join("\n") || "(none)"}`,
+      "</business_facts>",
+    ].join("\n");
+    const out = await this.call(OutreachOutput, {
+      operation: "generateOutreachPackage",
+      effort: "medium",
+      system,
+      user: `${leadBlock(lead)}\n${analysisBlock(input.analysis)}\n${facts}\n\nWrite all six pieces.`,
+    });
+    return enforceOutreach(out, input);
+  }
+
   /**
    * Build a one-page preview website for a business from verified facts only.
    * Streams (the page is long) and returns the raw HTML, which the caller must run
@@ -533,4 +607,35 @@ export class ClaudeService {
       /* usage tracking must never break a request */
     }
   }
+}
+
+/**
+ * Guarantees the model can't drop: the preview link is present (on its own line in the email
+ * and form note), the form note ends with the sender's first name, and every piece is trimmed.
+ */
+export function enforceOutreach(p: OutreachPackage, input: Pick<OutreachInput, "previewUrl" | "sender">): OutreachPackage {
+  const url = input.previewUrl;
+  const first = input.sender.name.split(/\s+/)[0] || input.sender.name;
+  const firstRe = first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const ownLine = (text: string) => {
+    const t = text.trim();
+    if (new RegExp(`(^|\\n)\\s*${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(\\n|$)`).test(t)) return t;
+    const without = t.split(url).join("").replace(/[ \t]+\n/g, "\n").trim();
+    const parts = without.split(/\n{2,}/);
+    // Put the link on its own line just before the sign-off paragraph.
+    if (parts.length > 1) parts.splice(parts.length - 1, 0, url);
+    else parts.push(url);
+    return parts.join("\n\n");
+  };
+  const withLink = (text: string) => (text.includes(url) ? text.trim() : `${text.trim()} ${url}`);
+  let form = ownLine(p.contactForm);
+  if (!new RegExp(`\\n\\s*${firstRe}\\s*$`).test(form)) form = `${form.replace(new RegExp(`[\\s,–-]*${firstRe}\\s*$`), "")}\n${first}`;
+  return {
+    email: { subject: p.email.subject.trim().replace(/[\r\n]+/g, " "), body: ownLine(p.email.body) },
+    sms: withLink(p.sms),
+    contactForm: form,
+    followUpEmail: { subject: p.followUpEmail.subject.trim().replace(/[\r\n]+/g, " "), body: ownLine(p.followUpEmail.body) },
+    followUpSms: withLink(p.followUpSms),
+    callScript: p.callScript.trim(),
+  };
 }

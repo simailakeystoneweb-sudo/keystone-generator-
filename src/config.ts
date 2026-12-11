@@ -104,6 +104,12 @@ export interface Config {
   /** Where the database, leads.csv, preview sites and screenshots live (gitignored). */
   dataDir: string;
   campaigns: CampaignDefaults;
+  outreach: {
+    /** Days after the first message before a follow-up is due. */
+    followUpDays: number;
+    /** Cold follow-ups allowed per business after the first message (rule 2: one). */
+    maxFollowUps: number;
+  };
 }
 
 export interface CampaignDefaults {
@@ -151,6 +157,7 @@ export function loadConfig(): Config {
       maxSearchRequests: num("CAMPAIGN_MAX_SEARCHES", 60),
       maxCostUsd: num("CAMPAIGN_MAX_COST_USD", 15),
     },
+    outreach: { followUpDays: num("FOLLOW_UP_DAYS", 6), maxFollowUps: num("MAX_FOLLOW_UPS", 1) },
     dbPath: str("DB_PATH", `${dataDir}/keystone.db`),
     publicBaseUrl: str("PUBLIC_BASE_URL", "http://localhost:3000").replace(/\/$/, ""),
     port: num("PORT", 3000),

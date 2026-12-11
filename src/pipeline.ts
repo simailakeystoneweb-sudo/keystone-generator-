@@ -13,7 +13,8 @@ import { checkSmsContactable, handleIncomingSms, sendLeadSMS, type IncomingSms, 
 import { toE164 } from "./services/sms/phone.js";
 import { ProviderSendError, SendRejectedError, type Contactability } from "./services/errors.js";
 import { classifyAndApply, isOptOutPhrase, type ReplyClassifier } from "./services/replies.js";
-import type { Channel, Lead, LeadStatus, ReplyClassificationRecord } from "./types.js";
+import { outreachAllowance, recordFormOutreach } from "./services/outreach.js";
+import type { Channel, Draft, Lead, LeadStatus, ReplyClassificationRecord } from "./types.js";
 import { PIPELINE, toCommChannel } from "./types.js";
 import { loadPriceTable, smsSegments, type PriceTable } from "./campaigns/usage.js";
 
@@ -432,6 +433,84 @@ export class Pipeline {
     this.crm.logEvent(leadId, event, `saved as unapproved draft ${draft.id}`);
     if (["new", "enriched"].includes(lead.status)) this.crm.setStatus(leadId, "drafted");
     else if (lead.status === "approved") this.crm.setStatus(leadId, "pending_approval", "new AI copy needs review", { force: true });
+  }
+
+  // ---------- campaign outreach (preview link in every message; never sent from here) ----------
+
+  /**
+   * Write the full outreach package for a lead whose preview is deployed: cold email, SMS,
+   * contact-form note, follow-up email + SMS and a call script. Saved as a new UNAPPROVED
+   * draft for review — nothing is sent.
+   */
+  async draftOutreach(leadId: number): Promise<Draft> {
+    const lead = this.mustLead(leadId);
+    if (lead.noSolicitation) throw new Error("This business's website says no solicitation — no outreach is drafted (rule 3).");
+    if (lead.doNotContact) throw new Error("This lead is marked do not contact.");
+    if (!lead.previewUrl) throw new Error("Deploy the preview first: every message links to it.");
+    const claude = this.requireClaude();
+    const problems = lead.website
+      ? (lead.audit?.findings ?? []).filter((f) => f.kind === "problem").slice(0, 3).map((f) => f.detail)
+      : ["They don't have a website."];
+    const specifics = [
+      ...(lead.reviews ?? []).filter((r) => (r.rating ?? 5) >= 4 && r.text).slice(0, 3).map((r) => `Google review by ${r.firstName}: "${r.text.slice(0, 280)}"`),
+      ...(lead.description ? [`Google description: ${lead.description}`] : []),
+      ...(lead.city ? [`Located in ${lead.city}`] : []),
+      ...(lead.rating && lead.reviewCount ? [`${lead.rating}★ from ${lead.reviewCount} Google reviews`] : []),
+    ];
+    const pkg = await claude.generateOutreachPackage({
+      lead: leadToInput(lead),
+      analysis: lead.analysis ?? undefined,
+      previewUrl: lead.previewUrl,
+      topProblems: problems,
+      specifics,
+      sender: {
+        name: this.cfg.sender.name,
+        title: this.cfg.sender.title,
+        agency: this.cfg.sender.company,
+        email: this.cfg.emailReplyTo || this.cfg.outreachFromEmail,
+        phone: this.cfg.sender.phone,
+        website: this.cfg.sender.website,
+      },
+    });
+    const draft = this.crm.saveDraft(leadId, {
+      emailSubject: pkg.email.subject,
+      emailBody: pkg.email.body,
+      smsBody: pkg.sms,
+      reasoning: lead.analysis?.reasonForContacting ?? problems[0] ?? "",
+      formBody: pkg.contactForm,
+      followUpEmailSubject: pkg.followUpEmail.subject,
+      followUpEmailBody: pkg.followUpEmail.body,
+      followUpSmsBody: pkg.followUpSms,
+      callScript: pkg.callScript,
+      previewUrl: lead.previewUrl,
+    });
+    this.crm.logEvent(leadId, "ai.outreach_drafted", `saved as unapproved draft ${draft.id}`);
+    // New copy always needs (re-)approval before anything can be sent.
+    if (lead.status === "approved") this.crm.setStatus(leadId, "pending_approval", "new outreach needs review", { force: true });
+    else this.crm.setStatus(leadId, "pending_approval", "outreach drafted — needs approval");
+    return draft;
+  }
+
+  /** Leads whose follow-up date has passed with no reply (and who can still get one follow-up). */
+  followUpsDue(now = this.now()): { lead: Lead; draft: Draft | null }[] {
+    return this.crm
+      .listLeads({ limit: 100_000 })
+      .filter((l) => l.followUpAt && new Date(l.followUpAt) <= now && !l.replied && !l.doNotContact && !l.noSolicitation)
+      .filter((l) => outreachAllowance(this.crm, this.cfg, l).ok)
+      .map((lead) => ({ lead, draft: this.crm.latestDraft(lead.id) }));
+  }
+
+  /** Record a contact-form submission done after approval (or mark the lead "send by hand"). */
+  recordForm(input: Parameters<typeof recordFormOutreach>[2]) {
+    return recordFormOutreach(this.crm, this.cfg, input, this.now());
+  }
+
+  /** Close a deal (status → closed) with the agreed price and monthly maintenance. */
+  closeDeal(leadId: number, dealValue: number, monthlyValue: number): Lead {
+    if (!(dealValue >= 0) || !(monthlyValue >= 0)) throw new Error("deal and monthly values must be 0 or more");
+    this.crm.updateLead(leadId, { dealValue, monthlyValue });
+    this.crm.setStatus(leadId, "closed", `won: $${dealValue} + $${monthlyValue}/mo`, { force: true });
+    return this.mustLead(leadId);
   }
 
   // ---------- unsubscribe links ----------

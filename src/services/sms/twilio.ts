@@ -18,6 +18,7 @@ import { inQuietHoursFor, recipientTimezones } from "./timezone.js";
 import type { Communication, Lead, ReplyClassificationRecord } from "../../types.js";
 import { applyDeliveryUpdate, type DeliveryUpdate } from "../delivery.js";
 import { contactable, notContactable, ProviderSendError, SendRejectedError, withSendLock, type Contactability } from "../errors.js";
+import { requireOutreachAllowance } from "../outreach.js";
 import { classifyAndApply, smsKeyword, toRecord, type ReplyClassifier } from "../replies.js";
 import { toE164 } from "./phone.js";
 import type { SendOptions } from "../email/resend.js";
@@ -145,6 +146,8 @@ export async function sendLeadSMS(input: SendLeadSmsInput, deps: LeadSmsDeps, op
   const check = checkSmsContactable(crm, cfg, lead, now());
   if (!check.ok) throw new SendRejectedError(check.code!, check.message);
   if (to !== toE164(lead.phone)) throw new SendRejectedError("PHONE_MISMATCH", "That phone number doesn't match this lead's number.");
+  // Rule 2/3: one first message + one follow-up per business, never if it says no solicitation.
+  const kind = requireOutreachAllowance(crm, cfg, lead);
   if (!sender) throw new SendRejectedError("NOT_CONFIGURED", "SMS sending is not configured (set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_PHONE_NUMBER).");
 
   const body = composeSms(message);
@@ -191,9 +194,10 @@ export async function sendLeadSMS(input: SendLeadSmsInput, deps: LeadSmsDeps, op
         body,
         status: "SENT",
         sentAt,
+        kind,
       });
       // Dry runs are recorded for review but never count as contact.
-      if (!dryRun) crm.markContacted(leadId, "SMS", sentAt);
+      if (!dryRun) crm.markContacted(leadId, "SMS", sentAt, { kind, followUpDays: cfg.outreach.followUpDays });
       crm.logEvent(leadId, dryRun ? "sms.dry_run" : "sms.sent", `${result.provider} ${result.providerMessageId ?? ""}`.trim());
       return c;
     });

@@ -15,6 +15,7 @@ export type RejectCode =
   | "NO_SMS_CONSENT"
   | "QUIET_HOURS"
   | "SEND_IN_PROGRESS"
+  | "OUTREACH_LIMIT"
   | "NOT_CONFIGURED";
 
 const HTTP_STATUS: Partial<Record<RejectCode, number>> = {
