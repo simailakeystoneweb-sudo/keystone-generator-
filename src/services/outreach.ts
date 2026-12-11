@@ -95,6 +95,8 @@ export function outreachStatus(lead: Lead, comms: Communication[], now: Date = n
     if (sent.length === 1 && lead.followUpAt && new Date(lead.followUpAt) <= now) return "follow-up due";
     return sent.length > 1 ? "followed up" : "contacted";
   }
+  // Marked contacted by hand (e.g. after a phone call).
+  if (lead.status === "sent" || lead.status === "delivered") return "contacted";
   if (lead.sendByHand && lead.previewStatus === "DEPLOYED") return "send by hand";
   if (lead.previewStatus === "DEPLOYED" || lead.previewStatus === "GENERATED") return "built";
   if (lead.qualification === "QUALIFIED") return "shortlisted";

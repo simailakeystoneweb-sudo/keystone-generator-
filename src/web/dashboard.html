@@ -3,171 +3,540 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Keystone Outreach</title>
+<meta name="robots" content="noindex, nofollow">
+<title>Keystone Lead Generator</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#667085; --line:#e4e7ec; --accent:#2f6fed; --ok:#12805c; --warn:#b54708; --bad:#b42318; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#171a21; --ink:#e6e8eb; --muted:#98a2b3; --line:#2a2f3a; --accent:#6c9cff; --ok:#3ccb8f; --warn:#f5a524; --bad:#f97066; } }
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#667085; --line:#e4e7ec; --accent:#2f6fed; --ok:#12805c; --warn:#b54708; --bad:#b42318; --soft:#eef3ff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#171a21; --ink:#e6e8eb; --muted:#98a2b3; --line:#2a2f3a; --accent:#6c9cff; --ok:#3ccb8f; --warn:#f5a524; --bad:#f97066; --soft:#1c2333; } }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
   body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
-  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:16px; border-bottom:1px solid var(--line); background:var(--card); }
-  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 10px; }
-  main { padding:16px; max-width:1200px; margin:0 auto; display:grid; gap:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
-  .funnel { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; }
-  .stage { border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer; }
-  .stage b { display:block; font-size:20px; } .stage span { color:var(--muted); font-size:12px; text-transform:capitalize; }
-  .stage.active { outline:2px solid var(--accent); }
-  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; border:1px solid var(--line); color:var(--muted); }
-  .pill.dry { color:var(--warn); border-color:var(--warn); }
-  form.inline { display:flex; flex-wrap:wrap; gap:8px; }
-  input, textarea, select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
-  textarea { width:100%; min-height:90px; resize:vertical; }
-  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:6px 10px; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  button.ok { color:var(--ok); border-color:var(--ok); }
-  a.button-link { display:inline-block; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; padding:6px 10px; text-decoration:none; } button.bad { color:var(--bad); border-color:var(--bad); }
+  a { color:var(--accent); }
+  header { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid var(--line); background:var(--card); }
+  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 10px; } h3 { font-size:13px; margin:14px 0 6px; color:var(--muted); }
+  nav { display:flex; gap:4px; overflow-x:auto; padding:0 16px; background:var(--card); border-bottom:1px solid var(--line); scrollbar-width:none; }
+  nav a { padding:10px 12px; text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; white-space:nowrap; }
+  nav a.active { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+  nav a .count { font-size:11px; background:var(--accent); color:#fff; border-radius:99px; padding:0 6px; margin-left:4px; }
+  main { padding:16px; max-width:1240px; margin:0 auto; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .kpi b { display:block; font-size:22px; font-variant-numeric:tabular-nums; } .kpi span { color:var(--muted); font-size:12px; }
+  .funnel { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:8px; }
+  .stage { border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .stage b { display:block; font-size:18px; } .stage span { color:var(--muted); font-size:12px; text-transform:capitalize; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .pill.warn { color:var(--warn); border-color:var(--warn); } .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.bad { color:var(--bad); border-color:var(--bad); } .pill.acc { color:var(--accent); border-color:var(--accent); }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  input, textarea, select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; width:100%; }
+  textarea { resize:vertical; }
+  button, .btn { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:7px 12px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+  button.primary, .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.bad { color:var(--bad); border-color:var(--bad); }
+  button:disabled { opacity:.6; cursor:not-allowed; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+  #filters { grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
+  .checks { display:flex; flex-wrap:wrap; gap:6px 14px; } .checks label { display:flex; gap:6px; align-items:center; color:var(--ink); font-size:13px; margin:0; } .checks input { width:auto; }
   table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:500; font-size:12px; } tr.row { cursor:pointer; } tr.row:hover { background:var(--bg); }
+  th { color:var(--muted); font-weight:500; font-size:12px; white-space:nowrap; } td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tbody tr:hover { background:var(--bg); }
   .scroll { overflow-x:auto; }
   .muted { color:var(--muted); } .small { font-size:12px; }
-  .queue-item { border-top:1px solid var(--line); padding:12px 0; display:grid; gap:8px; } .queue-item:first-of-type { border-top:0; }
-  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; } @media (max-width:760px){ .grid2 { grid-template-columns:1fr; } }
-  ul.findings { margin:4px 0; padding-left:18px; } ul.findings li.problem::marker { color:var(--bad); } ul.findings li.opportunity::marker { color:var(--ok); }
-  .actions { display:flex; flex-wrap:wrap; gap:6px; }
-  pre { white-space:pre-wrap; margin:0; font:inherit; }
-  #toast { position:fixed; bottom:16px; right:16px; background:var(--ink); color:var(--bg); padding:8px 12px; border-radius:8px; display:none; max-width:calc(100% - 32px); }
+  .banner { border-radius:8px; padding:8px 10px; font-size:13px; background:var(--soft); border:1px solid var(--line); }
+  .banner.warn { background:color-mix(in srgb, var(--warn) 12%, transparent); border-color:var(--warn); }
+  .item { border-top:1px solid var(--line); padding:12px 0; display:grid; gap:8px; } .item:first-of-type { border-top:0; padding-top:0; }
+  .msgs { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:10px; }
+  .msg { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--bg); font-size:13px; }
+  .msg .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  pre { white-space:pre-wrap; margin:0; font:inherit; overflow-wrap:anywhere; }
+  details summary { cursor:pointer; color:var(--muted); font-size:12px; }
+  .log { max-height:220px; overflow:auto; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--bg); border-radius:6px; padding:8px; }
+  .progress { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:4px; } .progress i { display:block; height:100%; background:var(--accent); }
+  .empty { color:var(--muted); font-size:13px; padding:8px 0; }
+  #toast { position:fixed; bottom:16px; right:16px; background:var(--ink); color:var(--bg); padding:10px 14px; border-radius:8px; display:none; max-width:calc(100% - 32px); z-index:10; }
+  #toast.error { background:var(--bad); color:#fff; } #toast.success { background:var(--ok); color:#fff; }
+  dialog { width:min(460px, calc(100% - 32px)); border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); padding:16px; }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
 </style>
 </head>
 <body>
 <header>
-  <div><h1>Keystone Outreach</h1><span class="muted small">Find → Enrich → AI draft → Approve → Email/SMS → CRM</span></div>
-  <div class="actions"><span id="mode" class="pill"></span><span id="dry" class="pill dry" hidden>DRY RUN</span>
-    <button id="runAll" class="primary" title="Enrich and draft new leads. Does not send.">Run pipeline</button><button id="sendDue">Send due</button></div>
+  <div><h1>Keystone Lead Generator</h1><span class="muted small">Find → Score → Preview → Approve → Reach out → Track</span></div>
+  <div class="actions">
+    <span id="mode" class="pill"></span><span id="dry" class="pill warn" hidden>DRY RUN</span>
+    <button id="exportCsv" title="Download every lead as a spreadsheet">Export CSV</button>
+  </div>
 </header>
+<nav id="tabs">
+  <a href="#overview" data-tab="overview">Overview</a>
+  <a href="#campaigns" data-tab="campaigns">Campaigns</a>
+  <a href="#leads" data-tab="leads">Leads</a>
+  <a href="#approvals" data-tab="approvals">Approvals<span class="count" id="cApprovals" hidden></span></a>
+  <a href="#followups" data-tab="followups">Follow-ups<span class="count" id="cFollow" hidden></span></a>
+  <a href="#revenue" data-tab="revenue">Revenue</a>
+  <a href="#costs" data-tab="costs">API costs</a>
+</nav>
+
 <main>
-  <section class="card">
-    <h2>Find businesses</h2>
-    <form id="findForm" class="inline">
-      <input name="industry" placeholder="Industry (e.g. roofer)" required>
-      <input name="city" placeholder="City (e.g. Denver, CO)" required>
-      <input name="limit" type="number" min="1" max="60" value="20" style="width:80px">
-      <button class="primary">Find leads</button>
+  <!-- ================= Overview ================= -->
+  <section data-view="overview" hidden>
+    <div class="kpis" id="kpis"></div>
+  </section>
+  <section data-view="overview" class="card" hidden>
+    <h2>Next steps</h2>
+    <div id="nextSteps"></div>
+  </section>
+  <section data-view="overview" class="card" hidden>
+    <h2>Outreach pipeline</h2>
+    <div class="funnel" id="funnel"></div>
+    <p class="small muted" style="margin:8px 0 0">Sent → Delivered → Replied → Interested → Booked → Closed. Replies, STOP texts and unsubscribes update this automatically.</p>
+  </section>
+  <section data-view="overview" class="card" hidden>
+    <h2>Recent responses</h2>
+    <div id="responses"></div>
+  </section>
+
+  <!-- ================= Campaigns ================= -->
+  <section data-view="campaigns" class="card" hidden>
+    <h2>Launch a campaign</h2>
+    <div id="placesWarn" class="banner warn" hidden style="margin-bottom:10px">Set <b>GOOGLE_PLACES_API_KEY</b> in <code>.env</code> and restart the server to search for businesses.</div>
+    <form id="campaignForm">
+      <div class="form-grid">
+        <div><label for="cCenter">Centre city</label><input id="cCenter" name="centerLabel" required maxlength="120"></div>
+        <div><label for="cRadius">Radius (miles)</label><input id="cRadius" name="radiusMiles" type="number" min="1" max="30"></div>
+        <div><label for="cTarget">Qualified leads wanted</label><input id="cTarget" name="targetCount" type="number" min="1" max="500"></div>
+        <div><label for="cScore">Qualify at score ≥</label><input id="cScore" name="qualifyScore" type="number" min="1" max="100"></div>
+        <div><label for="cSearches">Max searches</label><input id="cSearches" name="maxSearchRequests" type="number" min="1" max="1000"></div>
+        <div><label for="cCost">Budget cap (USD)</label><input id="cCost" name="maxCostUsd" type="number" min="0.5" max="500" step="0.5"></div>
+      </div>
+      <div style="margin-top:12px"><label for="cAreas">Nearby cities to search too (comma-separated)</label><input id="cAreas" name="areas" maxlength="1500"></div>
+      <div style="margin-top:12px"><label>Industries</label><div class="checks" id="cIndustries"></div></div>
+      <div style="margin-top:12px"><label for="cName">Campaign name (optional)</label><input id="cName" name="name" maxlength="120"></div>
+      <div class="actions" style="margin-top:12px">
+        <button class="primary" id="cLaunch">Launch campaign</button>
+        <span class="small muted">Only finds, audits and scores businesses. Nothing is built or sent until you choose to.</span>
+      </div>
     </form>
   </section>
-
-  <section class="card">
-    <h2>Pipeline</h2>
-    <div id="funnel" class="funnel"></div>
+  <section data-view="campaigns" class="card" hidden>
+    <h2>Campaigns</h2>
+    <div id="campaignList"></div>
   </section>
 
-  <section class="card">
-    <h2>Approval queue <span id="queueCount" class="pill"></span></h2>
-    <div id="queue"></div>
+  <!-- ================= Leads ================= -->
+  <section data-view="leads" class="card" hidden>
+    <div class="form-grid" id="filters">
+      <div><label for="fCampaign">Campaign</label><select id="fCampaign"><option value="">All campaigns</option></select></div>
+      <div><label for="fQual">Qualification</label><select id="fQual"><option value="QUALIFIED">Qualified</option><option value="BELOW_THRESHOLD">Below threshold</option><option value="EXCLUDED">Excluded</option><option value="">All</option></select></div>
+      <div><label for="fCategory">Industry</label><select id="fCategory"><option value="">All industries</option></select></div>
+      <div><label for="fCity">City</label><select id="fCity"><option value="">All cities</option></select></div>
+      <div><label for="fOutreach">Status</label><select id="fOutreach"><option value="">Any status</option></select></div>
+      <div><label for="fScore">Min score</label><input id="fScore" type="number" min="0" max="100" placeholder="0"></div>
+      <div><label for="fText">Search</label><input id="fText" placeholder="Name, city, email, website"></div>
+    </div>
   </section>
-
-  <section class="card">
-    <h2>Leads <span id="filterLabel" class="pill">all</span></h2>
+  <section data-view="leads" class="card" hidden>
+    <h2>Leads <span class="pill" id="leadCount"></span></h2>
     <div class="scroll"><table>
-      <thead><tr><th>Business</th><th>Contact</th><th>Industry / City</th><th>Score</th><th>Status</th></tr></thead>
-      <tbody id="leads"></tbody>
+      <thead><tr><th class="num">Score</th><th>Business</th><th>Industry · City</th><th>Status</th><th>Preview</th><th>Price</th><th>Follow-up</th><th>Top problems</th></tr></thead>
+      <tbody id="leadRows"></tbody>
     </table></div>
+  </section>
+
+  <!-- ================= Approvals ================= -->
+  <section data-view="approvals" class="card" hidden>
+    <h2>Outreach waiting for your approval</h2>
+    <p class="small muted" style="margin-top:-4px">Read every message before approving. Approving doesn't send anything; you still confirm each email or text on the lead page.</p>
+    <div id="pendingList"></div>
+  </section>
+  <section data-view="approvals" class="card" hidden>
+    <h2>Approved, not sent yet</h2>
+    <div id="approvedList"></div>
+  </section>
+  <section data-view="approvals" class="card" hidden>
+    <h2>Ready for a preview</h2>
+    <p class="small muted" style="margin-top:-4px">Qualified leads with no preview built yet.</p>
+    <div id="buildList"></div>
+  </section>
+  <section data-view="approvals" class="card" hidden>
+    <h2>Send by hand</h2>
+    <p class="small muted" style="margin-top:-4px">Their contact form has a CAPTCHA or there's no form. Send the approved note yourself, then record it on the lead page.</p>
+    <div id="handList"></div>
+  </section>
+
+  <!-- ================= Follow-ups ================= -->
+  <section data-view="followups" class="card" hidden>
+    <h2>Follow-ups due</h2>
+    <p class="small muted" style="margin-top:-4px">One follow-up per business, no sooner than the follow-up date, and only if they haven't replied.</p>
+    <div id="dueList"></div>
+  </section>
+  <section data-view="followups" class="card" hidden>
+    <h2>Scheduled</h2>
+    <div class="scroll"><table><thead><tr><th>Business</th><th>First contact</th><th>Follow-up date</th><th>Status</th></tr></thead><tbody id="scheduledRows"></tbody></table></div>
+  </section>
+
+  <!-- ================= Revenue ================= -->
+  <section data-view="revenue" hidden><div class="kpis" id="revKpis"></div></section>
+  <section data-view="revenue" class="card" hidden>
+    <h2>Open pipeline by stage</h2>
+    <div class="scroll"><table><thead><tr><th>Stage</th><th class="num">Leads</th><th class="num">Project value</th><th class="num">Monthly</th></tr></thead><tbody id="stageRows"></tbody></table></div>
+    <p class="small muted">Open value uses each lead's recommended price (midpoint). Won deals use the price you entered when closing.</p>
+  </section>
+  <section data-view="revenue" class="card" hidden>
+    <h2>Won deals</h2>
+    <div class="scroll"><table><thead><tr><th>Business</th><th class="num">Project</th><th class="num">Monthly</th></tr></thead><tbody id="wonRows"></tbody></table></div>
+  </section>
+
+  <!-- ================= Costs ================= -->
+  <section data-view="costs" hidden><div class="kpis" id="costKpis"></div></section>
+  <section data-view="costs" class="card" hidden>
+    <div class="actions" style="justify-content:space-between"><h2 style="margin:0">Usage by provider</h2>
+      <select id="costPeriod" style="width:auto"><option value="today">Today</option><option value="month" selected>This month</option><option value="allTime">All time</option></select></div>
+    <div class="scroll" style="margin-top:10px"><table><thead><tr><th>Provider</th><th>Operation</th><th class="num">Calls</th><th class="num">Units</th><th class="num">Tokens in / out</th><th class="num">Est. cost</th></tr></thead><tbody id="usageRows"></tbody></table></div>
+    <p class="small muted" id="costNote"></p>
+  </section>
+  <section data-view="costs" class="card" hidden>
+    <h2>Cost per campaign</h2>
+    <div class="scroll"><table><thead><tr><th>Campaign</th><th class="num">Searches</th><th class="num">Qualified</th><th class="num">Spent</th><th class="num">Budget</th><th class="num">Per qualified lead</th></tr></thead><tbody id="campaignCostRows"></tbody></table></div>
   </section>
 </main>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const money = (n) => "$" + Math.round(n || 0).toLocaleString();
+const usd = (n) => "$" + (n || 0).toFixed(n >= 100 ? 0 : 2);
+const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+const safeUrl = (u) => /^https?:\/\//i.test(u || "") ? u : "";
 let token = (() => { try { return localStorage.getItem("keystoneToken") || ""; } catch { return ""; } })();
-let filter = "";
 
 async function api(path, opts = {}) {
   const res = await fetch("/api" + path, { ...opts, headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) } });
   if (res.status === 401) {
-    token = prompt("Dashboard token") || "";
+    token = prompt("Dashboard token (DASHBOARD_TOKEN from .env)") || "";
     try { localStorage.setItem("keystoneToken", token); } catch {}
-    return api(path, opts);
+    if (token) return api(path, opts);
   }
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (opts.raw) { if (!res.ok) throw new Error(res.statusText); return res; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data.error || res.statusText) + (data.issues ? ": " + data.issues.map((i) => `${i.path} ${i.message}`).join(", ") : ""));
   return data;
 }
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500); }
-async function act(fn, ok) { try { const r = await fn(); if (ok) toast(typeof ok === "function" ? ok(r) : ok); await refresh(); return r; } catch (e) { toast("Error: " + e.message); } }
-
-async function refresh() {
-  const [stats, leads, queue] = await Promise.all([api("/stats"), api("/leads" + (filter ? "?status=" + filter : "")), api("/leads?status=pending_approval")]);
-  $("#mode").textContent = "approval: " + stats.approvalMode;
-  $("#dry").hidden = !stats.dryRun;
-  $("#funnel").innerHTML = stats.stages.map((s) =>
-    `<div class="stage ${filter === s ? "active" : ""}" data-stage="${s}"><b>${stats.byStatus[s] || 0}</b><span>${s.replace("_", " ")}</span></div>`).join("");
-  $("#filterLabel").textContent = filter || "all";
-  $("#queueCount").textContent = queue.length;
-  $("#queue").innerHTML = queue.length ? queue.map(queueItem).join("") : `<p class="muted">Nothing waiting for approval.</p>`;
-  $("#leads").innerHTML = leads.map((l) => `<tr class="row" data-id="${l.id}">
-    <td><b>${esc(l.businessName)}</b><div class="muted small">${esc(l.website || "no website")}</div></td>
-    <td>${esc(l.contactName || "—")}<div class="muted small">${esc(l.email || "")} ${esc(l.phone || "")}</div></td>
-    <td>${esc(l.industry || "")}<div class="muted small">${esc(l.city || "")}</div></td>
-    <td>${l.score ?? "—"}</td><td><span class="pill">${esc(l.status)}</span></td></tr>`).join("") || `<tr><td colspan="5" class="muted">No leads yet.</td></tr>`;
+function toast(msg, kind = "") {
+  const t = $("#toast"); t.textContent = msg; t.className = kind; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), kind === "error" ? 6000 : 3500);
 }
 
-function findingsList(l) {
-  const f = l.audit?.findings || [];
-  return f.length ? `<ul class="findings">${f.map((x) => `<li class="${x.kind}">${esc(x.detail)}</li>`).join("")}</ul>` : `<p class="muted small">No audit.</p>`;
+const STATUS_STYLE = { "won":"ok", "interested":"ok", "booked":"ok", "replied":"acc", "follow-up due":"warn", "send by hand":"warn", "opted out":"bad", "rejected":"bad", "skipped":"", "built":"acc", "shortlisted":"acc" };
+const statusPill = (s) => `<span class="pill ${STATUS_STYLE[s] || ""}">${esc(s)}</span>`;
+const leadLink = (l) => `<a href="/leads/${l.id}">${esc(l.businessName)}</a>`;
+const previewLink = (l) => l.previewUrl ? `<a href="${esc(safeUrl(l.previewUrl))}" target="_blank" rel="noopener noreferrer">live</a>` : l.slug && l.previewStatus === "GENERATED" ? `<a href="/previews/${esc(l.slug)}/" target="_blank">local</a>` : `<span class="muted">—</span>`;
+
+let state = { tracker: [], campaigns: [], options: null, stats: null, revenue: null, usage: null, followUps: [] };
+
+// ---------- tabs ----------
+function showTab() {
+  const tab = (location.hash || "#overview").slice(1);
+  const valid = $$("[data-tab]").some((a) => a.dataset.tab === tab) ? tab : "overview";
+  $$("[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === valid));
+  $$("[data-view]").forEach((s) => (s.hidden = s.dataset.view !== valid));
+}
+window.addEventListener("hashchange", showTab);
+
+// ---------- data ----------
+async function loadAll() {
+  const [tracker, campaigns, stats, revenue, usage, followUps] = await Promise.all([
+    api("/tracker"), api("/campaigns"), api("/stats"), api("/revenue"), api("/usage"), api("/follow-ups"),
+  ]);
+  Object.assign(state, { tracker, campaigns, stats, revenue, usage, followUps });
+  renderAll();
+}
+function renderAll() {
+  renderHeader(); renderOverview(); renderCampaigns(); renderFilters(); renderLeads(); renderApprovals(); renderFollowUps(); renderRevenue(); renderCosts();
 }
 
-function queueItem(l) {
-  const d = l.draft || {};
-  return `<div class="queue-item" data-id="${l.id}">
-    <div><a href="/leads/${l.id}"><b>${esc(l.businessName)}</b></a> <span class="pill">score ${l.score ?? "?"}</span>
-      <span class="muted small">${esc(l.contactName || "")} ${esc(l.email || "")} ${esc(l.phone || "")}</span></div>
-    <div class="grid2">
-      <div><label class="small muted">Email subject</label><input data-f="emailSubject" value="${esc(d.emailSubject)}" style="width:100%">
-        <label class="small muted">Email body</label><textarea data-f="emailBody" rows="8">${esc(d.emailBody)}</textarea></div>
-      <div><label class="small muted">SMS</label><textarea data-f="smsBody">${esc(d.smsBody)}</textarea>
-        <label class="small"><input type="checkbox" data-f="smsConsent" ${l.smsConsent ? "checked" : ""}> Lead has consented to SMS</label>
-        <div class="small muted" style="margin-top:6px">Why: ${esc(d.reasoning)}</div>${findingsList(l)}</div>
-    </div>
-    <div class="actions"><button class="ok" data-act="approve">Approve</button><a class="button-link" href="/leads/${l.id}">Review &amp; send…</a>
-      <button data-act="redraft">Redraft with AI</button><button class="bad" data-act="reject">Reject</button></div>
-  </div>`;
+function renderHeader() {
+  const s = state.stats;
+  $("#mode").textContent = s.approvalMode === "manual" ? "Manual approval" : "Auto-approve rules on";
+  $("#mode").className = "pill " + (s.approvalMode === "manual" ? "ok" : "warn");
+  $("#dry").hidden = !s.dryRun;
+  const pending = state.tracker.filter((l) => l.draftStatus === "pending" && l.outreachStatus !== "skipped").length;
+  $("#cApprovals").hidden = !pending; $("#cApprovals").textContent = pending;
+  $("#cFollow").hidden = !state.followUps.length; $("#cFollow").textContent = state.followUps.length;
 }
 
-document.addEventListener("click", async (e) => {
-  const t = e.target.closest("button,.stage,tr.row");
-  if (!t) return;
-  if (t.matches(".stage")) { filter = filter === t.dataset.stage ? "" : t.dataset.stage; return refresh(); }
-  if (t.matches("tr.row")) return void (location.href = "/leads/" + t.dataset.id);
-  const box = t.closest("[data-id]");
-  const id = box?.dataset.id;
-  const a = t.dataset.act;
-  if (!a || !id) return;
-  if (a === "approve") {
-    const edits = {};
-    box.querySelectorAll("[data-f]").forEach((el) => edits[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value);
-    await act(() => post(`/leads/${id}/approve`, edits), "Approved");
-  }
-  if (a === "reject") await act(() => post(`/leads/${id}/reject`, { reason: prompt("Reason?") || "rejected" }), "Rejected");
-  if (a === "redraft") await act(() => post(`/leads/${id}/redraft`), "New draft ready");
-});
+function renderOverview() {
+  const t = state.tracker, r = state.revenue, u = state.usage;
+  const q = t.filter((l) => l.qualification === "QUALIFIED");
+  const by = (s) => t.filter((l) => l.outreachStatus === s).length;
+  const contacted = t.filter((l) => l.sentAt).length;
+  const kpi = (label, value, sub = "") => `<div class="kpi"><span>${label}</span><b>${value}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  $("#kpis").innerHTML =
+    kpi("Qualified leads", q.length, `${t.length} found in total`) +
+    kpi("Previews live", t.filter((l) => l.previewStatus === "DEPLOYED").length) +
+    kpi("Awaiting approval", t.filter((l) => l.draftStatus === "pending" && l.outreachStatus !== "skipped").length) +
+    kpi("Contacted", contacted) +
+    kpi("Replied", t.filter((l) => l.replied).length, contacted ? Math.round((100 * t.filter((l) => l.replied).length) / contacted) + "% reply rate" : "") +
+    kpi("Interested / booked", by("interested") + by("booked")) +
+    kpi("Won", r.won.deals, money(r.won.projectValue) + " + " + money(r.won.mrr) + "/mo") +
+    kpi("Open pipeline", money(r.pipeline.projectValue), money(r.pipeline.monthlyValue) + "/mo potential") +
+    kpi("API cost this month", usd(u.month.totalUsd), "today " + usd(u.today.totalUsd));
 
-$("#findForm").addEventListener("submit", (e) => {
+  const steps = [];
+  const running = state.campaigns.filter((c) => c.running);
+  if (running.length) steps.push(`${running.length} campaign${running.length > 1 ? "s" : ""} running — <a href="#campaigns">watch progress</a>`);
+  const n = (f) => t.filter(f).length;
+  const build = n((l) => l.outreachStatus === "shortlisted");
+  const pend = n((l) => l.draftStatus === "pending" && l.outreachStatus !== "skipped");
+  const draftable = n((l) => l.outreachStatus === "built" && l.previewStatus === "DEPLOYED" && l.draftStatus === "none");
+  if (pend) steps.push(`${pend} outreach package${pend > 1 ? "s" : ""} to review — <a href="#approvals">approve</a>`);
+  if (state.followUps.length) steps.push(`${state.followUps.length} follow-up${state.followUps.length > 1 ? "s" : ""} due — <a href="#followups">review</a>`);
+  if (draftable) steps.push(`${draftable} live preview${draftable > 1 ? "s" : ""} without outreach drafted yet — open the lead and click <b>Write outreach</b>`);
+  if (build) steps.push(`${build} qualified lead${build > 1 ? "s" : ""} ready for a preview — <a href="#approvals">see list</a>`);
+  const hand = n((l) => l.outreachStatus === "send by hand");
+  if (hand) steps.push(`${hand} to send by hand (contact form CAPTCHA or no form)`);
+  if (!t.length) steps.push(`No leads yet — <a href="#campaigns">launch your first campaign</a>`);
+  $("#nextSteps").innerHTML = steps.length ? `<ul style="margin:0;padding-left:18px">${steps.map((s) => `<li>${s}</li>`).join("")}</ul>` : `<p class="empty">Nothing waiting on you.</p>`;
+
+  const f = state.stats.funnel || {}, b = state.stats.byStatus || {};
+  $("#funnel").innerHTML =
+    ["sent","delivered","replied","interested","booked","closed"].map((s) => `<div class="stage" title="Leads that reached this stage"><b>${f[s] || 0}</b><span>${s}</span></div>`).join("") +
+    [["lost","rejected"],["opted_out","opted out"]].map(([s, label]) => `<div class="stage"><b>${b[s] || 0}</b><span>${label}</span></div>`).join("");
+
+  const replied = t.filter((l) => l.replied || ["interested","booked","won","rejected"].includes(l.outreachStatus)).slice(0, 12);
+  $("#responses").innerHTML = replied.length
+    ? `<div class="scroll"><table><thead><tr><th>Business</th><th>Status</th><th>City</th><th class="num">Score</th></tr></thead><tbody>${replied.map((l) =>
+        `<tr><td>${leadLink(l)}</td><td>${statusPill(l.outreachStatus)}</td><td>${esc(l.city)}</td><td class="num">${l.leadScore ?? ""}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="empty">No replies yet. Replies to emails and texts show up here and on each lead.</p>`;
+}
+
+// ---------- campaigns ----------
+let formFilled = false;
+function fillCampaignForm() {
+  const o = state.options;
+  if (!o || formFilled) return;
+  formFilled = true;
+  const d = o.defaults;
+  $("#cCenter").value = d.center; $("#cRadius").value = d.radiusMiles; $("#cTarget").value = d.targetCount; $("#cScore").value = d.qualifyScore;
+  $("#cSearches").value = d.maxSearchRequests; $("#cCost").value = d.maxCostUsd; $("#cAreas").value = (d.areas || []).join(", ");
+  $("#cIndustries").innerHTML = o.industries.map((i) => `<label><input type="checkbox" name="industry" value="${esc(i.key)}" checked> ${esc(i.label)}</label>`).join("");
+  $("#placesWarn").hidden = o.placesConfigured;
+  $("#cLaunch").disabled = !o.placesConfigured;
+}
+const industryLabel = (k) => (state.options?.industries || []).find((i) => i.key === k)?.label || k;
+function renderCampaigns() {
+  const list = state.campaigns;
+  $("#campaignList").innerHTML = list.length ? list.map((c) => {
+    const s = c.stats, pct = Math.min(100, Math.round((100 * s.qualified) / Math.max(1, c.targetCount)));
+    const excluded = Object.entries(s.excluded || {}).map(([k, v]) => `${esc(k)} ${v}`).join(", ");
+    return `<div class="item">
+      <div class="actions" style="justify-content:space-between">
+        <div><b>${esc(c.name)}</b> <span class="pill ${c.running ? "acc" : c.status === "DONE" ? "ok" : c.status === "FAILED" ? "bad" : ""}">${c.running ? "running" : esc(c.status.toLowerCase())}</span>
+          <div class="small muted">${esc(c.centerLabel)} · ${c.radiusMiles} mi · ${esc(c.industries.map((k) => industryLabel(k)).join(", "))} · started ${day(c.createdAt)}</div></div>
+        <div class="actions">
+          <a class="btn" href="#leads" data-view-campaign="${c.id}">View leads</a>
+          ${c.running ? `<button class="bad" data-stop="${c.id}">Stop</button>` : `<button data-rerun="${c.id}" title="Search again; known businesses are skipped for free">Run again</button>`}
+        </div>
+      </div>
+      <div class="small">${s.qualified} of ${c.targetCount} qualified · ${s.found} found · ${s.duplicates} already known · ${s.belowThreshold} below ${c.qualifyScore} · ${s.searches}/${c.maxSearchRequests} searches · ${usd(s.costUsd)} of ${usd(c.maxCostUsd)}</div>
+      <div class="progress"><i style="width:${pct}%"></i></div>
+      ${excluded ? `<div class="small muted">Excluded: ${excluded}</div>` : ""}
+      ${c.error ? `<div class="small" style="color:var(--bad)">${esc(c.error)}</div>` : ""}
+      ${s.log?.length ? `<details><summary>Log (${s.log.length} lines)</summary><div class="log">${s.log.slice(-200).map(esc).join("<br>")}</div></details>` : ""}
+    </div>`;
+  }).join("") : `<p class="empty">No campaigns yet.</p>`;
+  if (list.some((c) => c.running)) schedulePoll();
+}
+let pollTimer = null;
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => { try { await loadAll(); } catch {} }, 3000);
+}
+$("#campaignForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const f = Object.fromEntries(new FormData(e.target));
-  act(() => post("/find", f), (r) => `Found ${r.found}, ${r.created} new`);
+  const num = (id) => ($(id).value === "" ? undefined : Number($(id).value));
+  const industries = $$("#cIndustries input:checked").map((i) => i.value);
+  if (!industries.length) return toast("Pick at least one industry", "error");
+  const body = {
+    centerLabel: $("#cCenter").value.trim(), radiusMiles: num("#cRadius"), targetCount: num("#cTarget"), qualifyScore: num("#cScore"),
+    maxSearchRequests: num("#cSearches"), maxCostUsd: num("#cCost"), industries,
+    areas: $("#cAreas").value.split(",").map((a) => a.trim()).filter(Boolean),
+    name: $("#cName").value.trim() || undefined, start: true,
+  };
+  $("#cLaunch").disabled = true;
+  try { const c = await post("/campaigns", body); toast(`Campaign #${c.id} started`, "success"); $("#cName").value = ""; await loadAll(); }
+  catch (err) { toast(err.message, "error"); }
+  finally { $("#cLaunch").disabled = !state.options?.placesConfigured; }
 });
-// Finds, enriches and drafts only. Sending is always a separate, explicit "Send due" click.
-$("#runAll").onclick = () => act(() => post("/run", { send: false }), (r) => "Run (no sending): " + JSON.stringify(r));
-// Bulk send of approved drafts under the automation rules — always asks first.
-$("#sendDue").onclick = () => {
-  if (!confirm("Send every approved email/text that is due now (respecting send window, daily limits, opt-outs and consent)?")) return;
-  act(() => post("/send-due"), (r) => `Sent ${r.sent.length}, held ${r.held.length}`);
+document.addEventListener("click", async (e) => {
+  const stop = e.target.closest("[data-stop]"), rerun = e.target.closest("[data-rerun]"), view = e.target.closest("[data-view-campaign]");
+  if (view) { $("#fCampaign").value = view.dataset.viewCampaign; $("#fQual").value = ""; renderLeads(); return; }
+  if (!stop && !rerun) return;
+  const b = stop || rerun; b.disabled = true;
+  try {
+    if (stop) { await post(`/campaigns/${stop.dataset.stop}/stop`); toast("Stopping after the current business…"); }
+    else { await post(`/campaigns/${rerun.dataset.rerun}/run`); toast("Campaign running again"); }
+    await loadAll();
+  } catch (err) { toast(err.message, "error"); b.disabled = false; }
+});
+
+// ---------- leads ----------
+const OUTREACH_STATUSES = ["new","shortlisted","below threshold","built","send by hand","contacted","follow-up due","followed up","replied","interested","booked","won","rejected","skipped","opted out"];
+function renderFilters() {
+  const keep = (sel, opts) => {
+    const el = $(sel), v = el.value, first = el.options[0].outerHTML;
+    el.innerHTML = first + opts.map(([val, label]) => `<option value="${esc(val)}">${esc(label)}</option>`).join("");
+    el.value = opts.some(([val]) => String(val) === v) ? v : "";
+  };
+  keep("#fCampaign", state.campaigns.map((c) => [c.id, `#${c.id} ${c.name}`]));
+  const cats = [...new Set(state.tracker.map((l) => l.category).filter(Boolean))].sort();
+  const labels = Object.fromEntries((state.options?.industries || []).map((i) => [i.key, i.label]));
+  keep("#fCategory", cats.map((c) => [c, labels[c] || c]));
+  keep("#fCity", [...new Set(state.tracker.map((l) => l.city).filter(Boolean))].sort().map((c) => [c, c]));
+  keep("#fOutreach", OUTREACH_STATUSES.map((s) => [s, s]));
+}
+async function renderLeads() {
+  const f = { campaign: $("#fCampaign").value, qualification: $("#fQual").value, category: $("#fCategory").value, city: $("#fCity").value, outreach: $("#fOutreach").value, minScore: $("#fScore").value, text: $("#fText").value.trim() };
+  let rows = state.tracker;
+  if (f.campaign) {
+    try { rows = await api("/tracker?campaign=" + encodeURIComponent(f.campaign)); } catch (err) { return toast(err.message, "error"); }
+  }
+  rows = rows.filter((l) =>
+    (!f.qualification || l.qualification === f.qualification) && (!f.category || l.category === f.category) && (!f.city || l.city === f.city) &&
+    (!f.outreach || l.outreachStatus === f.outreach) && (!f.minScore || (l.leadScore ?? 0) >= Number(f.minScore)) &&
+    (!f.text || [l.businessName, l.city, l.email, l.website].some((v) => (v || "").toLowerCase().includes(f.text.toLowerCase()))));
+  $("#leadCount").textContent = rows.length;
+  const labels = Object.fromEntries((state.options?.industries || []).map((i) => [i.key, i.label]));
+  $("#leadRows").innerHTML = rows.length ? rows.map((l) => `<tr>
+    <td class="num"><b>${l.leadScore ?? "—"}</b></td>
+    <td>${leadLink(l)}${l.rating ? `<div class="small muted">${l.rating}★ · ${l.reviewCount ?? 0} reviews</div>` : ""}${l.exclusionReason ? `<div class="small muted">${esc(l.exclusionReason)}</div>` : ""}</td>
+    <td>${esc(labels[l.category] || l.category || l.industry || "")}<div class="small muted">${esc(l.city)}${l.distanceMiles != null ? ` · ${l.distanceMiles.toFixed(1)} mi` : ""}</div></td>
+    <td>${statusPill(l.outreachStatus)}${l.draftStatus === "pending" ? `<div class="small muted">draft awaiting approval</div>` : ""}</td>
+    <td>${previewLink(l)}</td>
+    <td class="small">${l.price ? `${money(l.price.low)}–${money(l.price.high)}<div class="muted">+${money(l.price.monthlyLow)}–${money(l.price.monthlyHigh)}/mo</div>` : ""}</td>
+    <td class="small">${day(l.followUpAt)}</td>
+    <td class="small">${(l.topProblems || []).map(esc).join("<br>")}</td></tr>`).join("")
+    : `<tr><td colspan="8" class="empty">No leads match these filters.</td></tr>`;
+}
+$$("#filters select, #filters input").forEach((el) => el.addEventListener(el.tagName === "INPUT" ? "input" : "change", () => renderLeads()));
+
+// ---------- approvals ----------
+const draftCache = new Map();
+async function renderApprovals() {
+  const t = state.tracker.filter((l) => l.outreachStatus !== "skipped" && l.outreachStatus !== "opted out");
+  const pending = t.filter((l) => l.draftStatus === "pending");
+  $("#pendingList").innerHTML = pending.length ? pending.map((l) => `<div class="item" data-pending="${l.id}">
+      <div class="actions" style="justify-content:space-between"><div>${leadLink(l)} <span class="small muted">${l.leadScore ?? ""}/100 · ${esc(l.city)}</span> ${l.previewUrl ? `· <a href="${esc(safeUrl(l.previewUrl))}" target="_blank" rel="noopener noreferrer">preview</a>` : ""}</div>
+      <div class="actions"><a class="btn" href="/leads/${l.id}">Edit</a><button class="primary" data-approve="${l.id}">Approve</button><button data-reject="${l.id}">Skip lead</button></div></div>
+      <div class="msgs" id="draft-${l.id}"><div class="empty">Loading messages…</div></div></div>`).join("")
+    : `<p class="empty">Nothing waiting. Drafts appear here after you click <b>Write outreach</b> on a lead with a live preview.</p>`;
+  for (const l of pending) loadDraft(l.id);
+
+  const approved = t.filter((l) => l.draftStatus === "approved" && !l.sentAt && l.outreachStatus !== "send by hand");
+  $("#approvedList").innerHTML = approved.length ? approved.map((l) => `<div class="item"><div class="actions" style="justify-content:space-between"><div>${leadLink(l)} <span class="small muted">${esc(l.city)}</span></div>
+      <a class="btn primary" href="/leads/${l.id}">Open to send…</a></div></div>`).join("") : `<p class="empty">Nothing approved and unsent.</p>`;
+  const build = t.filter((l) => l.outreachStatus === "shortlisted");
+  $("#buildList").innerHTML = build.length ? `<div class="scroll"><table><tbody>${build.map((l) => `<tr><td class="num"><b>${l.leadScore}</b></td><td>${leadLink(l)}</td><td>${esc(l.city)}</td><td class="small">${(l.topProblems || []).slice(0, 2).map(esc).join("<br>")}</td><td><a class="btn" href="/leads/${l.id}">Build preview</a></td></tr>`).join("")}</tbody></table></div>` : `<p class="empty">Every qualified lead has a preview.</p>`;
+  const hand = t.filter((l) => l.outreachStatus === "send by hand");
+  $("#handList").innerHTML = hand.length ? hand.map((l) => `<div class="item"><div class="actions" style="justify-content:space-between"><div>${leadLink(l)} <span class="small muted">${esc(l.city)}${l.phone ? " · " + esc(l.phone) : ""}</span></div><a class="btn" href="/leads/${l.id}">Open</a></div></div>`).join("") : `<p class="empty">None.</p>`;
+}
+async function loadDraft(id) {
+  const box = $("#draft-" + id);
+  try {
+    const lead = draftCache.get(id) || (await api("/leads/" + id));
+    draftCache.set(id, lead);
+    const d = lead.draft;
+    if (!box || !d) return;
+    const block = (k, v) => v ? `<div class="msg"><div class="k">${k}</div><pre>${esc(v)}</pre></div>` : "";
+    box.innerHTML =
+      (lead.email && !lead.emailOptOut ? block("Email to " + lead.email, (d.emailSubject ? "Subject: " + d.emailSubject + "\n\n" : "") + d.emailBody) : "") +
+      (lead.phone && !lead.smsOptOut ? block("Text to " + lead.phone, d.smsBody) : "") +
+      block("Contact-form note" + (lead.contactFormUrl ? "" : " (no form found)"), d.formBody) +
+      block("Follow-up email (later, only if no reply)", (d.followUpEmailSubject ? "Subject: " + d.followUpEmailSubject + "\n\n" : "") + d.followUpEmailBody) +
+      block("Follow-up text", d.followUpSmsBody) || `<div class="empty">This draft is empty.</div>`;
+  } catch (err) { if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+document.addEventListener("click", async (e) => {
+  const a = e.target.closest("[data-approve]"), r = e.target.closest("[data-reject]");
+  if (!a && !r) return;
+  const id = Number((a || r).dataset.approve || (a || r).dataset.reject);
+  if (r && !confirm("Skip this lead? No outreach will be sent to them.")) return;
+  (a || r).disabled = true;
+  try {
+    if (a) { await post(`/leads/${id}/approve`); toast("Approved. Nothing sent yet; open the lead to send.", "success"); }
+    else { await post(`/leads/${id}/reject`, { reason: "skipped from approvals" }); toast("Lead skipped"); }
+    draftCache.delete(id); await loadAll();
+  } catch (err) { toast(err.message, "error"); (a || r).disabled = false; }
+});
+
+// ---------- follow-ups ----------
+function renderFollowUps() {
+  $("#dueList").innerHTML = state.followUps.length ? state.followUps.map(({ lead: l, draft: d }) => `<div class="item">
+      <div class="actions" style="justify-content:space-between"><div>${leadLink(l)} <span class="small muted">first contact ${day(l.sentAt)} · due ${day(l.followUpAt)}</span></div>
+      <a class="btn primary" href="/leads/${l.id}#followup">Review & send…</a></div>
+      ${d && (d.followUpEmailBody || d.followUpSmsBody) ? `<div class="msgs">${d.followUpEmailBody ? `<div class="msg"><div class="k">Follow-up email</div><pre>${esc((d.followUpEmailSubject ? "Subject: " + d.followUpEmailSubject + "\n\n" : "") + d.followUpEmailBody)}</pre></div>` : ""}${d.followUpSmsBody ? `<div class="msg"><div class="k">Follow-up text</div><pre>${esc(d.followUpSmsBody)}</pre></div>` : ""}</div>` : `<div class="small muted">No follow-up drafted; generate one on the lead page.</div>`}
+    </div>`).join("") : `<p class="empty">No follow-ups due.</p>`;
+  const now = Date.now();
+  const sched = state.tracker.filter((l) => l.followUpAt && new Date(l.followUpAt).getTime() > now && !l.replied).sort((a, b) => a.followUpAt.localeCompare(b.followUpAt));
+  $("#scheduledRows").innerHTML = sched.length ? sched.map((l) => `<tr><td>${leadLink(l)}</td><td>${day(l.sentAt)}</td><td>${day(l.followUpAt)}</td><td>${statusPill(l.outreachStatus)}</td></tr>`).join("") : `<tr><td colspan="4" class="empty">Nothing scheduled.</td></tr>`;
+}
+
+// ---------- revenue ----------
+function renderRevenue() {
+  const r = state.revenue;
+  const kpi = (label, value, sub = "") => `<div class="kpi"><span>${label}</span><b>${value}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  $("#revKpis").innerHTML =
+    kpi("Open pipeline", money(r.pipeline.projectValue), `${r.pipeline.leads} qualified leads`) +
+    kpi("Potential maintenance", money(r.pipeline.monthlyValue) + "/mo", money(r.pipeline.monthlyValue * 12) + "/yr") +
+    kpi("Interested + booked", money(r.interested)) +
+    kpi("Won projects", money(r.won.projectValue), `${r.won.deals} deal${r.won.deals === 1 ? "" : "s"}`) +
+    kpi("Recurring revenue", money(r.won.mrr) + "/mo", money(r.won.mrr * 12) + "/yr");
+  const stages = Object.entries(r.pipeline.byStage).sort((a, b) => b[1].value - a[1].value);
+  $("#stageRows").innerHTML = stages.length ? stages.map(([s, v]) => `<tr><td>${statusPill(s)}</td><td class="num">${v.count}</td><td class="num">${money(v.value)}</td><td class="num">${money(v.monthly)}</td></tr>`).join("") : `<tr><td colspan="4" class="empty">No open leads.</td></tr>`;
+  const won = state.tracker.filter((l) => l.outreachStatus === "won");
+  $("#wonRows").innerHTML = won.length ? won.map((l) => `<tr><td>${leadLink(l)}</td><td class="num">${money(l.dealValue ?? l.price?.estimate)}</td><td class="num">${money(l.monthlyValue)}</td></tr>`).join("") : `<tr><td colspan="3" class="empty">No won deals yet. Mark a lead won from its page.</td></tr>`;
+}
+
+// ---------- costs ----------
+function renderCosts() {
+  const u = state.usage;
+  const kpi = (label, value, sub = "") => `<div class="kpi"><span>${label}</span><b>${value}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  const qualified = state.tracker.filter((l) => l.qualification === "QUALIFIED").length;
+  $("#costKpis").innerHTML = kpi("Today", usd(u.today.totalUsd)) + kpi("This month", usd(u.month.totalUsd)) + kpi("All time", usd(u.allTime.totalUsd)) +
+    kpi("Per qualified lead", qualified ? usd(u.allTime.totalUsd / qualified) : "—", `${qualified} qualified`);
+  const period = u[$("#costPeriod").value];
+  $("#usageRows").innerHTML = period.lines.length ? period.lines.map((x) => `<tr><td>${esc(x.provider)}</td><td>${esc(x.operation)}</td><td class="num">${x.calls}</td><td class="num">${x.units || ""}</td>
+    <td class="num">${x.inputTokens || x.outputTokens ? `${x.inputTokens.toLocaleString()} / ${x.outputTokens.toLocaleString()}` : ""}</td><td class="num">${usd(x.costUsd)}</td></tr>`).join("") : `<tr><td colspan="6" class="empty">No API calls in this period.</td></tr>`;
+  $("#costNote").textContent = u.note;
+  $("#campaignCostRows").innerHTML = state.campaigns.length ? state.campaigns.map((c) => `<tr><td>${esc(c.name)}</td><td class="num">${c.stats.searches}</td><td class="num">${c.stats.qualified}</td><td class="num">${usd(c.stats.costUsd)}</td><td class="num">${usd(c.maxCostUsd)}</td><td class="num">${c.stats.qualified ? usd(c.stats.costUsd / c.stats.qualified) : "—"}</td></tr>`).join("") : `<tr><td colspan="6" class="empty">No campaigns yet.</td></tr>`;
+}
+$("#costPeriod").addEventListener("change", renderCosts);
+
+// ---------- CSV export (fetch so the dashboard token is sent) ----------
+$("#exportCsv").onclick = async () => {
+  try {
+    const res = await api("/export/leads.csv", { raw: true });
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: `keystone-leads-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) { toast("Export failed: " + err.message, "error"); }
 };
-refresh().catch((e) => toast(e.message));
-setInterval(() => refresh().catch(() => {}), 30000);
+
+(async () => {
+  showTab();
+  try {
+    state.options = await api("/campaigns/options");
+    fillCampaignForm();
+    await loadAll();
+  } catch (err) { toast(err.message, "error"); }
+  setInterval(() => { if (!document.hidden) loadAll().catch(() => {}); }, 60_000);
+})();
 </script>
 </body>
 </html>

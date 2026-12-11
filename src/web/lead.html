@@ -52,8 +52,20 @@
   .prefs label { display:flex; gap:8px; align-items:center; margin:0; font-size:13px; color:var(--ink); }
   .prefs input { width:auto; }
   .flag { color:var(--bad); font-weight:600; }
-  dialog#sendModal { width:min(640px, calc(100% - 32px)); max-height:calc(100% - 32px); border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); padding:0; }
-  dialog#sendModal::backdrop { background:rgba(0,0,0,.45); }
+  dialog { width:min(640px, calc(100% - 32px)); max-height:calc(100% - 32px); border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); padding:0; }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  dialog#dealDialog { width:min(420px, calc(100% - 32px)); }
+  a.btn { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:7px 12px; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+  .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.warn { color:var(--warn); border-color:var(--warn); } .pill.bad { color:var(--bad); border-color:var(--bad); }
+  .total { font-size:30px; font-weight:700; } .total small { font-size:14px; color:var(--muted); font-weight:400; }
+  .part { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; font-size:13px; margin-top:6px; }
+  .part .bar { grid-column:1 / -1; margin-top:0; }
+  .price { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-top:10px; }
+  .review { border-left:3px solid var(--line); padding:2px 0 2px 8px; margin:6px 0; font-size:13px; }
+  #previewFrame { width:100%; height:520px; border:1px solid var(--line); border-radius:8px; margin-top:10px; background:#fff; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; margin-top:10px; }
+  .shots a { display:block; text-decoration:none; font-size:11px; color:var(--muted); }
+  .shots img { width:100%; height:110px; object-fit:cover; object-position:top; border:1px solid var(--line); border-radius:6px; display:block; margin-bottom:2px; background:var(--bg); }
   .modal-head { padding:14px 16px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:8px; }
   .modal-body { padding:14px 16px; display:grid; gap:10px; overflow:auto; }
   .modal-foot { padding:12px 16px; border-top:1px solid var(--line); display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
@@ -69,7 +81,7 @@
 <body>
 <header>
   <div>
-    <a href="/" class="small">← All leads</a>
+    <a href="/#leads" class="small">← All leads</a>
     <h1 id="title">Loading…</h1>
     <div class="small muted" id="subtitle"></div>
   </div>
@@ -92,6 +104,11 @@
       <p class="small muted">Opt-outs from replies, STOP texts and unsubscribe links are permanent; only a change here re-enables a channel.</p>
     </section>
 
+    <section class="card" id="campaignCard" hidden>
+      <h2>Lead score <span id="qualPill" class="pill"></span></h2>
+      <div id="scoreBox"></div>
+    </section>
+
     <section class="card" id="lastReplyCard" hidden>
       <h2>Last reply</h2>
       <div id="lastReply"></div>
@@ -103,10 +120,11 @@
       <h3>Pipeline</h3>
       <div class="actions">
         <button data-enrich>Re-run audit</button>
+        <button data-stage="sent" title="You reached them some other way, e.g. a phone call">Mark contacted</button>
         <button data-stage="interested">Mark interested</button>
         <button data-stage="booked">Mark booked</button>
-        <button data-stage="closed">Mark closed</button>
-        <button data-stage="lost">Mark lost</button>
+        <button id="btnWon">Mark closed (won)…</button>
+        <button data-stage="lost">Mark rejected</button>
         <button data-stage="opted_out">Mark opted out</button>
       </div>
     </section>
@@ -133,12 +151,37 @@
   <div class="col">
     <section class="card">
       <div class="ai-bar">
-        <button class="primary" id="btnAnalyze" data-label="Analyze Lead" data-busy="Analyzing…"><span class="spinner"></span><span>Analyze Lead</span></button>
+        <button class="primary" id="btnOutreach" data-label="Write outreach" data-busy="Writing outreach…" title="Email, text, contact-form note, follow-ups and call points, using the live preview link"><span class="spinner"></span><span>Write outreach</span></button>
+        <button id="btnAnalyze" data-label="Analyze Lead" data-busy="Analyzing…"><span class="spinner"></span><span>Analyze Lead</span></button>
         <button id="btnEmail" data-label="Generate Email" data-busy="Writing email…"><span class="spinner"></span><span>Generate Email</span></button>
         <button id="btnSms" data-label="Generate SMS" data-busy="Writing SMS…"><span class="spinner"></span><span>Generate SMS</span></button>
       </div>
-      <p class="notice" style="margin:10px 0 0">AI buttons never send anything — generated copy is saved as an <b>unapproved draft</b>. Messages only go out when you confirm <b>Send Email</b> or <b>Send Text</b>.</p>
+      <p class="notice" style="margin:10px 0 0">AI buttons never send anything. Generated copy is saved as an <b>unapproved draft</b>. Messages only go out when you confirm <b>Send Email</b> or <b>Send Text</b>.</p>
       <div id="aiError" class="error" hidden></div>
+    </section>
+
+    <section class="card" id="approvalCard">
+      <h2>Outreach approval <span id="draftPill" class="pill"></span> <span id="allowPill" class="pill"></span></h2>
+      <div id="approvalNote" class="small muted"></div>
+      <div class="actions" style="margin-top:8px">
+        <button class="primary" id="btnApprove">Approve messages</button>
+        <button id="btnSkip">Skip lead</button>
+      </div>
+      <p class="small muted" style="margin:8px 0 0">Approving saves your edits and marks every message below as OK to use. It doesn't send anything.</p>
+    </section>
+
+    <section class="card" id="previewCard">
+      <h2>Website preview <span id="previewPill" class="pill"></span></h2>
+      <div class="actions">
+        <button id="btnBuild" data-label="Build preview" data-busy="Building… (1–3 min)"><span class="spinner"></span><span>Build preview</span></button>
+        <button id="btnDeploy" data-label="Deploy to Netlify…" data-busy="Deploying…"><span class="spinner"></span><span>Deploy to Netlify…</span></button>
+        <a id="openLocal" class="btn" target="_blank" hidden>Open local copy</a>
+        <a id="openLive" class="btn" target="_blank" rel="noopener noreferrer" hidden>Open live preview</a>
+      </div>
+      <div id="previewNote" class="small muted" style="margin-top:8px"></div>
+      <div id="previewError" class="error" hidden></div>
+      <iframe id="previewFrame" sandbox="" title="Website preview" hidden></iframe>
+      <div id="shots" class="shots"></div>
     </section>
 
     <section class="card" id="analysisCard">
@@ -157,7 +200,7 @@
       </div>
       <div class="actions" style="margin-top:8px">
         <button class="primary" id="btnSendEmail">Send Email…</button>
-        <button data-save="email">Save edits</button>
+        <button data-save>Save edits</button>
         <button data-copy="email">Copy</button>
       </div>
     </section>
@@ -171,18 +214,57 @@
       <p class="small muted">"Reply STOP to opt out." is added automatically when sent.</p>
       <div class="actions">
         <button class="primary" id="btnSendSms">Send Text…</button>
-        <button data-save="sms">Save edits</button>
+        <button data-save>Save edits</button>
         <button data-copy="sms">Copy</button>
       </div>
     </section>
 
     <section class="card">
-      <h2>Follow-up</h2>
-      <div class="actions">
-        <select id="fuChannel" style="width:auto"><option value="EMAIL">Email</option><option value="SMS">SMS</option></select>
-        <button id="btnFollowUp" data-label="Generate follow-up" data-busy="Writing follow-up…"><span class="spinner"></span><span>Generate follow-up</span></button>
+      <h2>Contact-form note</h2>
+      <div id="formInfo" class="small muted"></div>
+      <textarea id="formBody" rows="6" aria-label="Contact-form note"></textarea>
+      <div class="actions" style="margin-top:8px">
+        <button data-save>Save edits</button>
+        <button data-copy="form">Copy</button>
       </div>
-      <div id="followUp" style="margin-top:8px"></div>
+      <h3>After it's submitted on their website</h3>
+      <label for="formUrl">Form page</label>
+      <input id="formUrl" placeholder="https://their-site.com/contact" maxlength="500">
+      <div class="actions" style="margin-top:8px">
+        <button class="primary" data-form="SENT">Record as submitted</button>
+        <button data-form="CAPTCHA">Form has a CAPTCHA</button>
+        <button data-form="NO_FORM">No contact form</button>
+      </div>
+      <p class="small muted">Recording needs approved messages and counts as your first message. A CAPTCHA is never bypassed: the lead is marked "send by hand".</p>
+    </section>
+
+    <section class="card" id="followup">
+      <h2>Follow-up <span id="fuDue" class="pill" hidden></span></h2>
+      <p class="small muted" style="margin-top:-4px">One follow-up per business at most, and only if they haven't replied.</p>
+      <label for="fuSubject">Follow-up email subject</label>
+      <input id="fuSubject">
+      <label for="fuBody">Follow-up email</label>
+      <textarea id="fuBody" rows="7"></textarea>
+      <label for="fuSms">Follow-up text</label>
+      <textarea id="fuSms" rows="3"></textarea>
+      <div class="actions" style="margin-top:8px">
+        <button class="primary" id="btnSendFuEmail">Send follow-up email…</button>
+        <button class="primary" id="btnSendFuSms">Send follow-up text…</button>
+        <button data-save>Save edits</button>
+      </div>
+      <div class="actions" style="margin-top:8px">
+        <select id="fuChannel" style="width:auto" aria-label="Follow-up channel"><option value="EMAIL">Email</option><option value="SMS">SMS</option></select>
+        <button id="btnFollowUp" data-label="Rewrite with AI" data-busy="Writing follow-up…"><span class="spinner"></span><span>Rewrite with AI</span></button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Call talking points</h2>
+      <textarea id="callScript" rows="6" aria-label="Call talking points"></textarea>
+      <div class="actions" style="margin-top:8px">
+        <button data-save>Save edits</button>
+        <button data-copy="call">Copy</button>
+      </div>
     </section>
 
     <section class="card">
@@ -203,6 +285,16 @@
     <button id="sendCancel" type="button">Cancel</button>
     <button id="sendConfirm" type="button" class="primary" data-label="Send" data-busy="Sending…"><span class="spinner"></span><span>Send</span></button>
   </div>
+</dialog>
+<dialog id="dealDialog" aria-labelledby="dealTitle">
+  <form method="dialog">
+    <div class="modal-head"><h2 id="dealTitle" style="margin:0">Mark closed (won)</h2></div>
+    <div class="modal-body">
+      <div><label for="dealValue" style="margin-top:0">Project price (USD)</label><input id="dealValue" type="number" min="0" step="50" required></div>
+      <div><label for="dealMonthly" style="margin-top:0">Monthly maintenance (USD)</label><input id="dealMonthly" type="number" min="0" step="5" required></div>
+    </div>
+    <div class="modal-foot"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Mark won</button></div>
+  </form>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -282,6 +374,110 @@ function renderInfo() {
     <dt>When</dt><dd>${esc(new Date(r.classifiedAt).toLocaleString())}</dd></dl>`;
 }
 
+const STATUS_PILL = { "won":"ok", "interested":"ok", "booked":"ok", "replied":"ok", "follow-up due":"warn", "send by hand":"warn", "opted out":"bad", "rejected":"bad" };
+const shotUrl = (p) => p ? "/shots/" + encodeURIComponent(String(p).split(/[\\/]/).pop()) : "";
+const httpUrl = (u) => /^https?:\/\//i.test(u || "") ? u : "";
+
+function renderCampaign() {
+  const l = lead, b = l.scoreBreakdown;
+  $("#campaignCard").hidden = !b && !l.qualification && !l.price;
+  const q = l.qualification;
+  $("#qualPill").textContent = q ? q.replace("_", " ").toLowerCase() : "";
+  $("#qualPill").className = "pill " + (q === "QUALIFIED" ? "ok" : q === "EXCLUDED" ? "bad" : q ? "warn" : "");
+  const parts = b ? [["Website improvement", b.websiteOpportunity, 30], ["Purchasing ability", b.purchasingAbility, 20], ["Activity & reputation", b.activityReputation, 20], ["Contact info", b.contactAvailability, 15], ["Recurring maintenance", b.recurringPotential, 15]] : [];
+  const flags = [
+    l.exclusionReason && `Excluded: ${esc(l.exclusionReason)}`,
+    l.noSolicitation && `<span class="flag">Their website says no solicitation: never contact.</span>`,
+    l.contactFormCaptcha && "Contact form has a CAPTCHA: send by hand.",
+    l.sendByHand && !l.contactFormCaptcha && "Marked send by hand.",
+  ].filter(Boolean);
+  const reviews = (l.reviews || []).slice(0, 3);
+  $("#scoreBox").innerHTML =
+    (b ? `<div class="total">${b.total}<small> / 100</small></div>` + parts.map(([label, v, max]) =>
+      `<div class="part"><span>${label}</span><span class="muted">${v}/${max}</span><div class="bar"><i style="width:${Math.round((100 * v) / max)}%"></i></div></div>`).join("") +
+      (b.reasons?.length ? `<details style="margin-top:8px"><summary class="small muted">Why this score</summary><ul class="small">${b.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : "") : "") +
+    (l.price ? `<div class="price"><b>${esc(l.price.label)}</b> · $${l.price.low.toLocaleString()}–$${l.price.high.toLocaleString()} + $${l.price.monthlyLow}–$${l.price.monthlyHigh}/mo
+      <div class="small muted">${esc(l.price.rationale)}</div></div>` : "") +
+    (flags.length ? `<ul class="small">${flags.map((f) => `<li>${f}</li>`).join("")}</ul>` : "") +
+    `<dl style="margin-top:10px">` +
+      (l.googleMapsUrl ? `<dt>Google listing</dt><dd><a href="${esc(httpUrl(l.googleMapsUrl))}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a></dd>` : "") +
+      (l.distanceMiles != null ? `<dt>Distance</dt><dd>${l.distanceMiles.toFixed(1)} miles from campaign centre</dd>` : "") +
+      (l.hours?.length ? `<dt>Hours</dt><dd class="small">${l.hours.map(esc).join("<br>")}</dd>` : "") +
+      (l.contactFormUrl ? `<dt>Contact form</dt><dd><a href="${esc(httpUrl(l.contactFormUrl))}" target="_blank" rel="noopener noreferrer">${esc(l.contactFormUrl)}</a></dd>` : "") +
+    `</dl>` +
+    (reviews.length ? `<h3>Google reviews (verbatim, for reference)</h3>` + reviews.map((r) => `<div class="review">${r.rating ? "★".repeat(Math.round(r.rating)) + " " : ""}<b>${esc(r.firstName)}</b>: ${esc(r.text.slice(0, 280))}${r.text.length > 280 ? "…" : ""}</div>`).join("") : "");
+}
+
+function renderApproval() {
+  const d = lead.draft, a = lead.allowance || { ok: true, kind: "INITIAL" };
+  const pill = $("#draftPill");
+  if (!d) { pill.textContent = "nothing drafted"; pill.className = "pill"; }
+  else if (d.approved) { pill.textContent = "approved"; pill.className = "pill ok"; }
+  else { pill.textContent = "needs your approval"; pill.className = "pill warn"; }
+  const allow = $("#allowPill");
+  allow.textContent = !a.ok ? "no more cold messages" : a.kind === "INITIAL" ? "first message not sent" : a.kind === "FOLLOW_UP" ? "1 follow-up left" : "in conversation";
+  allow.className = "pill " + (!a.ok ? "bad" : "");
+  const notes = [];
+  if (lead.noSolicitation) notes.push("This business asks not to be solicited. Don't contact them.");
+  else if (lead.previewStatus !== "DEPLOYED") notes.push("Build and deploy the preview first, then click <b>Write outreach</b>.");
+  else if (!d) notes.push("Click <b>Write outreach</b> to draft the email, text, contact-form note, follow-ups and call points.");
+  if (!a.ok && a.reason) notes.push(esc(a.reason));
+  if (lead.outreachStatus) notes.push(`Status: <b>${esc(lead.outreachStatus)}</b>`);
+  $("#approvalNote").innerHTML = notes.join(" ");
+  $("#btnApprove").disabled = !d || d.approved || lead.noSolicitation;
+  $("#btnSkip").disabled = lead.status === "skipped";
+  const due = $("#fuDue");
+  due.hidden = !lead.followUpAt;
+  if (lead.followUpAt) {
+    const isDue = new Date(lead.followUpAt) <= new Date();
+    due.textContent = (isDue ? "due since " : "due ") + new Date(lead.followUpAt).toLocaleDateString();
+    due.className = "pill " + (isDue ? "warn" : "");
+  }
+  $("#formInfo").innerHTML = lead.contactFormUrl
+    ? `Their form: <a href="${esc(httpUrl(lead.contactFormUrl))}" target="_blank" rel="noopener noreferrer">${esc(lead.contactFormUrl)}</a>${lead.contactFormCaptcha ? ' <span class="flag">CAPTCHA</span>' : ""}`
+    : "No contact form found on their website.";
+  if (lead.contactFormUrl && !$("#formUrl").value) $("#formUrl").value = lead.contactFormUrl;
+}
+
+function renderPreview() {
+  const l = lead, st = l.previewStatus;
+  $("#previewPill").textContent = st === "DEPLOYED" ? "live" : st === "GENERATED" ? "built, not deployed" : st === "FAILED" ? "deploy failed" : "not built";
+  $("#previewPill").className = "pill " + (st === "DEPLOYED" ? "ok" : st === "FAILED" ? "bad" : st ? "warn" : "");
+  const built = Boolean(l.slug && st && l.previewFilesExist);
+  $("#openLocal").hidden = !built; if (built) $("#openLocal").href = `/previews/${encodeURIComponent(l.slug)}/`;
+  $("#openLive").hidden = !l.previewUrl; if (l.previewUrl) $("#openLive").href = httpUrl(l.previewUrl);
+  const frame = $("#previewFrame");
+  frame.hidden = !built;
+  const src = built ? `/previews/${encodeURIComponent(l.slug)}/?v=${encodeURIComponent(l.previewUpdatedAt || "")}` : "";
+  if (built && frame.getAttribute("src") !== src) frame.src = src;
+  $("#btnBuild").querySelector("span:last-child").textContent = $("#btnBuild").dataset.label = built ? "Rebuild preview" : "Build preview";
+  $("#btnBuild").disabled = !aiReady || l.noSolicitation;
+  $("#btnDeploy").disabled = !built;
+  $("#previewNote").innerHTML = l.noSolicitation ? "No preview: this business asks not to be solicited."
+    : l.previewUrl ? `Live at <a href="${esc(httpUrl(l.previewUrl))}" target="_blank" rel="noopener noreferrer">${esc(l.previewUrl)}</a> (noindex, labelled as an unofficial concept by Keystone Web Agency).`
+    : built ? "Check the preview, then deploy it so you can share the link." : st ? "The local preview files are missing. Rebuild to see it here." : "Builds a mobile-friendly concept site from their real website and Google listing. Nothing is published until you deploy.";
+  const sh = l.shots || {};
+  const items = [["Current site · desktop", sh.oldDesktop], ["Current site · phone", sh.oldMobile], ["Preview · desktop", sh.previewDesktop], ["Preview · phone", sh.previewMobile], ["Live · desktop", sh.liveDesktop], ["Live · phone", sh.liveMobile], ["Form confirmation", sh.formSent]].filter(([, p]) => p);
+  $("#shots").innerHTML = items.map(([label, p]) => `<a href="${shotUrl(p)}" target="_blank"><img src="${shotUrl(p)}?v=${encodeURIComponent(l.previewUpdatedAt || "")}" alt="${esc(label)}" loading="lazy">${esc(label)}</a>`).join("");
+}
+
+function fillDraft(d) {
+  $("#emailSubject").value = d?.emailSubject || ""; $("#emailBody").value = d?.emailBody || ""; $("#smsBody").value = d?.smsBody || "";
+  $("#formBody").value = d?.formBody || ""; $("#fuSubject").value = d?.followUpEmailSubject || ""; $("#fuBody").value = d?.followUpEmailBody || "";
+  $("#fuSms").value = d?.followUpSmsBody || ""; $("#callScript").value = d?.callScript || "";
+  counters();
+}
+const draftFields = () => ({
+  emailSubject: $("#emailSubject").value, emailBody: $("#emailBody").value, smsBody: $("#smsBody").value, formBody: $("#formBody").value,
+  followUpEmailSubject: $("#fuSubject").value, followUpEmailBody: $("#fuBody").value, followUpSmsBody: $("#fuSms").value, callScript: $("#callScript").value,
+});
+async function saveAll() {
+  const wasApproved = Boolean(lead.draft?.approved);
+  const d = await api(`/leads/${leadId}/draft`, { method: "PUT", body: JSON.stringify(draftFields()) });
+  lead.draft = d;
+  return { draft: d, unapproved: wasApproved && !d.approved };
+}
+
 function renderAudit() {
   const f = lead.audit?.findings || [];
   $("#audit").innerHTML = f.length
@@ -332,14 +528,13 @@ async function load() {
   $("#notes").value = lead.notes || "";
   $("#issues").value = (lead.audit?.findings || []).map((f) => f.detail).join("\n");
   renderAnalysis(lead.analysis);
-  if (lead.draft) {
-    $("#emailSubject").value = lead.draft.emailSubject; $("#emailBody").value = lead.draft.emailBody; $("#smsBody").value = lead.draft.smsBody;
-  }
-  counters();
+  fillDraft(lead.draft);
   renderMessages();
+  renderCampaign(); renderApproval(); renderPreview();
+  if (location.hash === "#followup") $("#followup").scrollIntoView();
 }
 
-async function reloadSide() { lead = await api("/leads/" + leadId); renderInfo(); renderMessages(); }
+async function reloadSide() { lead = await api("/leads/" + leadId); renderInfo(); renderMessages(); renderCampaign(); renderApproval(); renderPreview(); }
 
 $("#btnAnalyze").onclick = (e) => withLoading(e.currentTarget, async () => {
   const a = await post(`/ai/leads/${leadId}/analyze`, {
@@ -373,11 +568,82 @@ $("#btnSms").onclick = (e) => withLoading(e.currentTarget, async () => {
 
 $("#btnFollowUp").onclick = (e) => withLoading(e.currentTarget, async () => {
   const r = await post(`/ai/leads/${leadId}/follow-up`, { channel: $("#fuChannel").value });
-  $("#followUp").innerHTML = r.channel === "EMAIL"
-    ? `<p style="margin:0"><b>${esc(r.subject)}</b></p><pre>${esc(r.body)}</pre>`
-    : `<pre>${esc(r.message)}</pre>`;
-  $("#followUp").insertAdjacentHTML("beforeend", `<p class="small muted">Not saved or sent — copy it if you want to use it.</p>`);
-}, { target: $("#followUp") });
+  if (r.channel === "EMAIL") { $("#fuSubject").value = r.subject; $("#fuBody").value = r.body; }
+  else $("#fuSms").value = r.message;
+  toast("Follow-up rewritten. Not saved or sent: click Save edits to keep it.");
+});
+
+$("#btnOutreach").onclick = (e) => {
+  if (lead.previewStatus !== "DEPLOYED") return toast("Deploy the preview first: every message links to it.", "error");
+  if (lead.draft && !confirm("Replace the current messages with a new draft? Unsaved edits are lost.")) return;
+  return withLoading(e.currentTarget, async () => {
+    const d = await post(`/leads/${leadId}/outreach`);
+    fillDraft(d); toast("Outreach drafted. Read it, edit if needed, then approve.", "success"); await reloadSide();
+  });
+};
+
+/** Run a non-AI action with a busy button; errors go to `errEl`. */
+async function busy(btn, fn, errEl) {
+  const label = btn.querySelector("span:last-child"), text = btn.dataset.label;
+  btn.disabled = true; btn.classList.add("loading"); if (label) label.textContent = btn.dataset.busy;
+  if (errEl) errEl.hidden = true;
+  try { return await fn(); }
+  catch (err) { if (errEl) { errEl.textContent = err.message; errEl.hidden = false; } else toast(err.message, "error"); return null; }
+  finally { btn.classList.remove("loading"); if (label) label.textContent = text; btn.disabled = false; renderApproval(); renderPreview(); }
+}
+
+$("#btnBuild").onclick = (e) => busy(e.currentTarget, async () => {
+  await post(`/leads/${leadId}/preview`);
+  toast("Preview built. Check it, then deploy.", "success"); await reloadSide();
+}, $("#previewError"));
+
+$("#btnDeploy").onclick = (e) => {
+  const name = `${lead.slug}-preview`;
+  if (!confirm(`Publish this preview to Netlify (${name}.netlify.app)?\n\nAnyone with the link can open it. It's marked noindex and labelled as an unofficial concept by Keystone Web Agency. Nothing is sent to the business.`)) return;
+  return busy(e.currentTarget, async () => {
+    const r = await post(`/leads/${leadId}/preview/deploy`);
+    toast("Live at " + r.url, "success"); await reloadSide();
+  }, $("#previewError"));
+};
+
+$("#btnApprove").onclick = (e) => busy(e.currentTarget, async () => {
+  await saveAll();
+  await post(`/leads/${leadId}/approve`);
+  toast("Approved. Nothing has been sent.", "success"); await reloadSide();
+});
+$("#btnSkip").onclick = (e) => {
+  if (!confirm("Skip this lead? It stays in your records but won't get any outreach.")) return;
+  return busy(e.currentTarget, async () => { await post(`/leads/${leadId}/reject`, { reason: "skipped from lead page" }); toast("Lead skipped"); await reloadSide(); });
+};
+
+$("#btnWon").onclick = () => {
+  $("#dealValue").value = lead.dealValue ?? lead.price?.estimate ?? "";
+  $("#dealMonthly").value = lead.monthlyValue ?? lead.price?.monthlyEstimate ?? "";
+  $("#dealDialog").showModal();
+};
+$("#dealDialog").addEventListener("close", async () => {
+  if ($("#dealDialog").returnValue !== "ok") return;
+  try {
+    await post(`/leads/${leadId}/deal`, { dealValue: Number($("#dealValue").value), monthlyValue: Number($("#dealMonthly").value) });
+    toast("Marked won", "success"); await reloadSide();
+  } catch (err) { toast("Error: " + err.message, "error"); }
+});
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-form]");
+  if (!b) return;
+  const outcome = b.dataset.form, formUrl = $("#formUrl").value.trim();
+  if (outcome === "SENT") {
+    if (!lead.draft?.approved) return toast("Approve the messages first.", "error");
+    if (!confirm("Record that the approved contact-form note was submitted on their website? This counts as your first message.")) return;
+  }
+  b.disabled = true;
+  try {
+    if (outcome === "SENT") await saveAll();
+    await post(`/leads/${leadId}/form`, { outcome, body: outcome === "SENT" ? $("#formBody").value : undefined, formUrl: /^https?:\/\//i.test(formUrl) ? formUrl : undefined });
+    toast(outcome === "SENT" ? "Recorded. Follow-up scheduled." : "Marked send by hand", "success"); await reloadSide();
+  } catch (err) { toast("Error: " + err.message, "error"); } finally { b.disabled = false; }
+});
 
 $("#btnClassify").onclick = (e) => {
   if (!$("#replyText").value.trim()) return toast("Paste a reply first");
@@ -405,15 +671,15 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (b.dataset.copy) {
-    const txt = b.dataset.copy === "email" ? `Subject: ${$("#emailSubject").value}\n\n${$("#emailBody").value}` : $("#smsBody").value;
+    const txt = { email: `Subject: ${$("#emailSubject").value}\n\n${$("#emailBody").value}`, sms: $("#smsBody").value, form: $("#formBody").value, call: $("#callScript").value }[b.dataset.copy];
     try { await navigator.clipboard.writeText(txt); toast("Copied"); } catch { toast("Copy failed"); }
     return;
   }
   try {
-    const body = b.dataset.save === "email" ? { emailSubject: $("#emailSubject").value, emailBody: $("#emailBody").value } : { smsBody: $("#smsBody").value };
-    await api(`/leads/${leadId}/draft`, { method: "PUT", body: JSON.stringify(body) });
-    toast("Saved");
-  } catch (err) { toast("Error: " + err.message); }
+    const r = await saveAll();
+    toast(r.unapproved ? "Saved. You changed approved messages, so approve them again." : "Saved", r.unapproved ? "" : "success");
+    await reloadSide();
+  } catch (err) { toast("Error: " + err.message, "error"); }
 });
 // ---------- confirmation modal (Send Email / Send Text) ----------
 
@@ -424,8 +690,9 @@ let sending = false;
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
 const field = (label, html) => `<div><div class="field-label">${label}</div><div class="field-value">${html}</div></div>`;
 
-async function openSend(kind) {
-  const subject = $("#emailSubject").value.trim(), body = $("#emailBody").value.trim(), message = $("#smsBody").value.trim();
+async function openSend(kind, source = "first") {
+  const fu = source === "followup";
+  const subject = (fu ? $("#fuSubject") : $("#emailSubject")).value.trim(), body = (fu ? $("#fuBody") : $("#emailBody")).value.trim(), message = (fu ? $("#fuSms") : $("#smsBody")).value.trim();
   if (kind === "email" && (!subject || !body)) return toast("Write or generate the email subject and body first.", "error");
   if (kind === "sms" && !message) return toast("Write or generate the text message first.", "error");
   let preview;
@@ -438,8 +705,14 @@ async function openSend(kind) {
   $("#sendTitle").textContent = kind === "email" ? "Send email?" : "Send text message?";
   $("#sendProvider").textContent = preview.dryRun ? "DRY RUN" : (preview.provider || "not configured");
 
+  const allow = lead.allowance || { ok: true, kind: "INITIAL" };
+  const draftText = lead.draft ? (kind === "email" ? [fu ? lead.draft.followUpEmailSubject : lead.draft.emailSubject, fu ? lead.draft.followUpEmailBody : lead.draft.emailBody] : [fu ? lead.draft.followUpSmsBody : lead.draft.smsBody]) : [];
+  const matchesApproved = Boolean(lead.draft?.approved) && (kind === "email" ? draftText[0]?.trim() === subject && draftText[1]?.trim() === body : draftText[0]?.trim() === message);
   const banners =
     (preview.ok ? "" : `<div class="banner bad"><b>Can't send:</b> ${esc(preview.message)}</div>`) +
+    (!allow.ok ? `<div class="banner bad"><b>Limit reached:</b> ${esc(allow.reason || "one message and one follow-up per business.")}</div>` :
+      `<div class="banner">${allow.kind === "INITIAL" ? "This is your first message to this business." : allow.kind === "FOLLOW_UP" ? "This is your one follow-up. No more cold messages after it." : "They replied, so this is a reply in your conversation."}</div>`) +
+    (allow.ok && allow.kind !== "REPLY" && !matchesApproved ? `<div class="banner warn">This exact text isn't approved yet. Clicking send approves it as shown.</div>` : "") +
     (preview.dryRun ? `<div class="banner warn">DRY_RUN is on: this will be logged and recorded, but not delivered.</div>` : "");
   if (kind === "email") {
     const to = lead.contactName ? `${esc(lead.contactName)} &lt;${esc(preview.to)}&gt;` : esc(preview.to || "—");
@@ -456,7 +729,7 @@ async function openSend(kind) {
       field("Message", `<div class="preview">${esc(message)} <span class="auto">${esc(preview.optOutText)}</span></div><div class="small muted">${full.length} characters · ${full.length <= 160 ? 1 : Math.ceil(full.length / 153)} SMS segment(s). The opt-out line is added automatically.</div>`);
     pending = { kind, payload: { phone: preview.to, message, idempotencyKey: newKey() } };
   }
-  confirm.disabled = !preview.ok;
+  confirm.disabled = !preview.ok || !allow.ok;
   modal.showModal();
   $("#sendCancel").focus(); // safe default: Enter/Space cancels
 }
@@ -485,6 +758,8 @@ $("#sendConfirm").onclick = async (e) => {
 };
 $("#btnSendEmail").onclick = () => openSend("email");
 $("#btnSendSms").onclick = () => openSend("sms");
+$("#btnSendFuEmail").onclick = () => openSend("email", "followup");
+$("#btnSendFuSms").onclick = () => openSend("sms", "followup");
 
 // ---------- contact preferences (manual change is the only way to clear an opt-out) ----------
 
@@ -517,7 +792,7 @@ $("#smsBody").addEventListener("input", counters);
     $("#aiStatus").textContent = "Claude unavailable";
     $("#aiError").textContent = e.message; $("#aiError").hidden = false;
   }
-  document.querySelectorAll("#btnAnalyze,#btnEmail,#btnSms,#btnFollowUp,#btnClassify").forEach((b) => b.disabled = !aiReady);
+  document.querySelectorAll("#btnOutreach,#btnAnalyze,#btnEmail,#btnSms,#btnFollowUp,#btnClassify").forEach((b) => b.disabled = !aiReady);
   try { await load(); } catch (e) { $("#title").textContent = "Lead not found"; $("#subtitle").textContent = e.message; }
 })();
 </script>

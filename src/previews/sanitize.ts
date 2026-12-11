@@ -22,6 +22,8 @@ export interface PreviewContext {
 
 export const PREVIEW_CSP =
   "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+/** Browsers ignore frame-ancestors in a <meta> tag; it's sent as a header instead (server + Netlify _headers). */
+const PREVIEW_CSP_META = PREVIEW_CSP.replace(/;\s*frame-ancestors[^;]*/, "");
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -88,7 +90,7 @@ export function sanitizePreviewHtml(input: string, ctx: PreviewContext): string 
   const head =
     `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta name="robots" content="noindex, nofollow"><meta name="googlebot" content="noindex, nofollow">` +
-    `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">` +
+    `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP_META}">` +
     `<script type="application/ld+json">${JSON.stringify(ctx.structuredData).replace(/</g, "\\u003c")}</script>` +
     `<style>.ks-preview-banner{font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#111827;color:#f9fafb;text-align:center;padding:8px 14px;position:relative;z-index:2147483647}` +
     `.ks-preview-banner a{color:#93c5fd}.ks-preview-credit{font:12px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:14px;background:#f3f4f6;color:#374151}.ks-preview-credit a{color:#1d4ed8}</style>`;

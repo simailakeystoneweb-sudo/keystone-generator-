@@ -7,7 +7,7 @@ import { leadsCsv } from "../campaigns/export.js";
 import type { Pipeline } from "../pipeline.js";
 import { ProviderSendError, SendRejectedError } from "../services/errors.js";
 import { coldMessagesSent, outreachStatus } from "../services/outreach.js";
-import type { Lead } from "../types.js";
+import type { Draft, Lead } from "../types.js";
 import { localOnlyWithoutToken, rateLimit } from "./security.js";
 
 /** Campaign, lead-tracker, revenue and cost endpoints for the dashboard (mounted under /api). */
@@ -92,6 +92,8 @@ export function createCampaignRouter(cfg: Config, pipeline: Pipeline, campaigns:
 
   // ---------- lead tracker ----------
 
+  const draftStatus = (d: Draft | null) => (!d ? "none" : d.approved ? "approved" : "pending");
+
   const summarize = (l: Lead) => {
     const comms = crm.communicationsForLead(l.id);
     const sent = coldMessagesSent(comms);
@@ -103,7 +105,7 @@ export function createCampaignRouter(cfg: Config, pipeline: Pipeline, campaigns:
       price: l.price, followUpAt: l.followUpAt, sentAt: sent[0]?.sentAt ?? null, replied: l.replied, sendByHand: l.sendByHand,
       noSolicitation: l.noSolicitation, dealValue: l.dealValue, monthlyValue: l.monthlyValue, distanceMiles: l.distanceMiles,
       topProblems: (l.audit?.findings ?? []).filter((f) => f.kind === "problem").slice(0, 3).map((f) => f.detail),
-      draftApproved: crm.latestDraft(l.id)?.approved ?? false,
+      draftStatus: draftStatus(crm.latestDraft(l.id)),
     };
   };
   r.get(

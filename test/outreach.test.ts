@@ -199,6 +199,7 @@ test("API: tracker filters, deal closing, revenue, usage and CSV export", async 
     const tracker = JSON.parse((await call("GET", "/api/tracker?qualification=QUALIFIED&minScore=80")).text);
     assert.equal(tracker.length, 1);
     assert.equal(tracker[0].outreachStatus, "built");
+    assert.equal(tracker[0].draftStatus, "none");
     assert.deepEqual(tracker[0].topProblems, ["No mobile viewport tag."]);
     assert.equal(JSON.parse((await call("GET", "/api/tracker?minScore=90")).text).length, 0);
 
@@ -219,6 +220,35 @@ test("API: tracker filters, deal closing, revenue, usage and CSV export", async 
     assert.match(csv.text, /Garcia Heating & Air/);
     assert.equal((await call("POST", "/api/campaigns", { centerLabel: "Eastvale, CA" })).status, 503, "no Places key → campaigns unavailable");
     assert.equal((await call("POST", `/api/leads/${w.leadId}/form`, { outcome: "MAYBE" })).status, 400);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("API: editing approved messages needs approving again; lead API reports outreach allowance", async () => {
+  const w = world();
+  w.crm.updateLead(w.leadId, { previewUrl: PREVIEW, previewStatus: "DEPLOYED" });
+  await w.pipeline.draftOutreach(w.leadId);
+  w.pipeline.approve(w.leadId);
+  const server = createApp(w.cfg, w.pipeline, null, null, null).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (m: string, p: string, body?: unknown) => (await fetch(base + p, { method: m, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })).json();
+  try {
+    let lead = await call("GET", `/api/leads/${w.leadId}`);
+    assert.equal(lead.draft.approved, true);
+    assert.deepEqual(lead.allowance, { ok: true, kind: "INITIAL" });
+    assert.equal(lead.outreachStatus, "built");
+    assert.equal(lead.previewFilesExist, false);
+    // Saving identical text keeps the approval.
+    await call("PUT", `/api/leads/${w.leadId}/draft`, { smsBody: lead.draft.smsBody });
+    assert.equal(w.crm.latestDraft(w.leadId)!.approved, true);
+    // Changing it doesn't.
+    await call("PUT", `/api/leads/${w.leadId}/draft`, { smsBody: lead.draft.smsBody + " Thanks!" });
+    lead = await call("GET", `/api/leads/${w.leadId}`);
+    assert.equal(lead.draft.approved, false);
+    assert.equal(lead.status, "pending_approval");
+    assert.match(lead.draft.decision, /edited after approval/);
   } finally {
     await new Promise((r) => server.close(r));
   }

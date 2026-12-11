@@ -790,6 +790,9 @@ export class CRM {
     const d = this.getDraft(id);
     if (!d) throw new Error(`draft ${id} not found`);
     const v = { ...d, ...Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined)) } as Draft;
+    const fields: EditableDraftField[] = ["emailSubject", "emailBody", "smsBody", "formBody", "followUpEmailSubject", "followUpEmailBody", "followUpSmsBody", "callScript"];
+    // What was approved is what goes out: changing an approved message needs approving again.
+    if (d.approved && fields.some((f) => v[f] !== d[f])) this.decideDraft(id, false, "edited after approval: needs approving again");
     this.db
       .prepare(
         `UPDATE drafts SET email_subject = ?, email_body = ?, sms_body = ?, form_body = ?, followup_email_subject = ?, followup_email_body = ?,

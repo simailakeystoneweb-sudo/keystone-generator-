@@ -113,6 +113,9 @@ export interface Config {
 }
 
 export interface CampaignDefaults {
+  /** Pre-filled campaign centre and nearby cities (dashboard + CLI). */
+  center: string;
+  areas: string[];
   /** Leads scoring at least this (out of 100) are qualified. */
   qualifyScore: number;
   /** A reachable site with this many website-improvement points or fewer (of 30) counts as "already strong" and is excluded. */
@@ -150,6 +153,11 @@ export function loadConfig(): Config {
   return {
     dataDir,
     campaigns: {
+      center: str("CAMPAIGN_CENTER", "Eastvale, CA"),
+      areas: str("CAMPAIGN_AREAS", "Corona, Norco, Chino, Chino Hills, Ontario, Rancho Cucamonga, Riverside")
+        .split(",")
+        .map((a) => a.trim())
+        .filter(Boolean),
       qualifyScore: num("QUALIFY_SCORE", 70),
       strongSiteMaxPoints: num("STRONG_SITE_MAX_POINTS", 6),
       targetCount: num("CAMPAIGN_TARGET", 20),

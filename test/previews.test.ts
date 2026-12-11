@@ -52,7 +52,8 @@ test("sanitizer: strips active/external content, keeps verified links and local 
   assert.match(out, /<a href="https:\/\/maps\.google\.com\/\?cid=1" rel="nofollow noopener" target="_blank">Map<\/a>/);
   assert.match(out, /<a>Other<\/a>/, "unknown link keeps its text, loses the href");
   assert.equal((out.match(/<meta name="robots" content="noindex, nofollow">/g) ?? []).length, 1);
-  assert.ok(out.includes(`content="${PREVIEW_CSP}"`));
+  assert.ok(out.includes(`content="${PREVIEW_CSP.replace("; frame-ancestors 'self'", "")}"`), "CSP meta (frame-ancestors only works as a header)");
+  assert.match(previewHeadersFile(PREVIEW_CSP), /frame-ancestors 'self'/);
   assert.match(out, /<body><div class="ks-preview-banner" role="note">Unofficial concept preview created by <a href="https:\/\/keystonewebagency.com"[^>]*>Keystone Web Agency<\/a> for Garcia Heating &amp; Air\. This is not Garcia Heating &amp; Air's official website\.<\/div>/);
   assert.match(out, /Preview built for Garcia Heating &amp; Air by Simaila Jobe, <a[^>]*>Keystone Web Agency<\/a>/);
   const ld = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/.exec(out)![1]);

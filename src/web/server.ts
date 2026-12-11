@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from "express";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { Config } from "../config.js";
@@ -17,6 +17,7 @@ import { handleResendEvent } from "../services/email/resend.js";
 import { handleTwilioStatus, validateTwilioWebhook } from "../services/sms/twilio.js";
 import type { LeadStatus } from "../types.js";
 import { PIPELINE, SIDE_STAGES } from "../types.js";
+import { outreachAllowance, outreachStatus } from "../services/outreach.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -171,7 +172,16 @@ export function createApp(
     const id = Number(req.params.id);
     const lead = crm.getLead(id);
     if (!lead) return void res.status(404).json({ error: "not found" });
-    res.json({ ...lead, draft: crm.latestDraft(id), communications: crm.communicationsForLead(id), events: crm.eventsForLead(id) });
+    const communications = crm.communicationsForLead(id);
+    res.json({
+      ...lead,
+      draft: crm.latestDraft(id),
+      communications,
+      events: crm.eventsForLead(id),
+      outreachStatus: outreachStatus(lead, communications),
+      previewFilesExist: Boolean(lead.slug) && existsSync(path.join(cfg.dataDir, "sites", lead.slug!, "index.html")),
+      allowance: outreachAllowance(crm, cfg, lead),
+    });
   });
 
   const wrap = (fn: (req: Request) => Promise<unknown> | unknown) => async (req: Request, res: Response) => {
@@ -209,7 +219,11 @@ export function createApp(
       followUpSmsBody: pick("followUpSmsBody"), callScript: pick("callScript"),
     };
     const draft = crm.latestDraft(id);
-    if (draft) return crm.updateDraft(draft.id, patch);
+    if (draft) {
+      const updated = crm.updateDraft(draft.id, patch);
+      if (draft.approved && !updated.approved && crm.getLead(id)!.status === "approved") crm.setStatus(id, "pending_approval", "draft edited after approval", { force: true });
+      return updated;
+    }
     return crm.saveDraft(id, { emailSubject: patch.emailSubject ?? "", emailBody: patch.emailBody ?? "", smsBody: patch.smsBody ?? "", reasoning: "" });
   }));
 

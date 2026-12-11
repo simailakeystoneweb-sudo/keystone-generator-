@@ -30,7 +30,7 @@ Usage: keystone <command> [options]
   approve --id N [--sms-consent]                      Approve a lead's draft
   reject --id N [--reason text]                       Reject a lead's draft
   send [--id N]                                       Send everything approved & due (respecting rules)
-  campaign --city "Eastvale, CA" [--radius 25] [--areas "Corona,Norco"] [--industries hvac,plumbing] [--target 20] [--max-searches 60] [--max-cost 15]
+  campaign [--city "Eastvale, CA"] [--radius 25] [--areas "Corona,Norco"] [--industries hvac,plumbing] [--target 20] [--max-searches 60] [--max-cost 15]
                                                       Find, filter and score businesses (Google Places, 100-point score)
   run [--industry X --city Y] [--no-send]             Run every stage end to end
   stage --id N --to <interested|booked|closed|lost>   Move a lead manually
@@ -202,14 +202,13 @@ async function main() {
       }
       break;
     case "campaign": {
-      if (!values.city) throw new Error('--city is required, e.g. --city "Eastvale, CA"');
       if (!ctx.campaigns.configured) throw new Error("GOOGLE_PLACES_API_KEY is not set in .env");
       const list = (v?: string) => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
       const c = ctx.campaigns.create({
         name: values.name,
-        centerLabel: values.city,
+        centerLabel: values.city ?? ctx.cfg.campaigns.center,
         radiusMiles: values.radius ? Number(values.radius) : undefined,
-        areas: list(values.areas),
+        areas: list(values.areas) ?? (values.city ? [] : ctx.cfg.campaigns.areas),
         industries: list(values.industries),
         targetCount: values.target ? Number(values.target) : undefined,
         maxSearchRequests: values["max-searches"] ? Number(values["max-searches"]) : undefined,
