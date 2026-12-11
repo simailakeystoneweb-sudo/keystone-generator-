@@ -76,6 +76,12 @@ export function applyReplyClassification(crm: CRM, leadId: number, channel: Chan
  * communication and the lead, and apply it to the pipeline. Never throws: a failed
  * classification leaves the lead "replied" and logs why.
  */
+const RECLASSIFY_AFTER_MS = 10 * 60_000;
+const recentlyClassified = (lead: Lead, now: Date) => {
+  const last = lead.lastReplyClassification;
+  return Boolean(last && last.source === "claude" && now.getTime() - new Date(last.classifiedAt).getTime() < RECLASSIFY_AFTER_MS);
+};
+
 export async function classifyAndApply(opts: {
   crm: CRM;
   lead: Lead;
@@ -93,6 +99,9 @@ export async function classifyAndApply(opts: {
       "keyword",
       now(),
     );
+  } else if (classify && recentlyClassified(lead, now())) {
+    // A burst of messages (or an auto-responder) shouldn't trigger a Claude call per text.
+    crm.logEvent(lead.id, "reply.classification_skipped", "already classified a reply from this lead in the last 10 minutes");
   } else if (classify) {
     try {
       record = toRecord(await classify(lead, text, channel), "claude", now());

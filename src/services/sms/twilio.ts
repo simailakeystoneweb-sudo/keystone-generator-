@@ -14,7 +14,7 @@ import type { Config } from "../../config.js";
 import type { CRM } from "../../crm/db.js";
 import { composeSms, SmsProviderError, type SmsSender, type SmsMessage } from "../../channels/sms.js";
 import type { SendResult } from "../../channels/email.js";
-import { localParts } from "../../rules.js";
+import { inQuietHoursFor, recipientTimezones } from "./timezone.js";
 import type { Communication, Lead, ReplyClassificationRecord } from "../../types.js";
 import { applyDeliveryUpdate, type DeliveryUpdate } from "../delivery.js";
 import { contactable, notContactable, ProviderSendError, SendRejectedError, withSendLock, type Contactability } from "../errors.js";
@@ -87,12 +87,6 @@ export interface SendLeadSmsResult {
   duplicate: boolean;
 }
 
-export function inQuietHours(now: Date, cfg: Config): boolean {
-  const { hour } = localParts(now, cfg.rules.timezone);
-  const { smsQuietHoursStart: start, smsQuietHoursEnd: end } = cfg;
-  if (start === end) return false;
-  return start > end ? hour >= start || hour < end : hour >= start && hour < end;
-}
 
 /** Can this lead be texted right now? Checked before every send (and shown in the confirmation modal). */
 export function checkSmsContactable(crm: CRM, cfg: Config, lead: Lead, now: Date): Contactability {
@@ -104,8 +98,10 @@ export function checkSmsContactable(crm: CRM, cfg: Config, lead: Lead, now: Date
   if (cfg.rules.smsRequireConsent && !lead.smsConsent) {
     return notContactable("NO_SMS_CONSENT", "No SMS consent is recorded for this lead (required to text them).");
   }
-  if (inQuietHours(now, cfg)) {
-    return notContactable("QUIET_HOURS", `It's quiet hours (${cfg.smsQuietHoursStart}:00–${cfg.smsQuietHoursEnd}:00 ${cfg.rules.timezone}); texts can't be sent now.`);
+  // Quiet hours are checked in the recipient's local time, not the sender's.
+  const quietIn = inQuietHoursFor(now, cfg, recipientTimezones(lead, cfg));
+  if (quietIn) {
+    return notContactable("QUIET_HOURS", `It's quiet hours for this lead (${cfg.smsQuietHoursStart}:00–${cfg.smsQuietHoursEnd}:00 ${quietIn}); texts can't be sent now.`);
   }
   return contactable();
 }
@@ -259,6 +255,9 @@ export function handleIncomingSms(
     if (keyword === "OPT_OUT") {
       crm.suppress(from, "SMS STOP from unknown number");
       crm.logEvent(null, "sms.opt_out_unknown", from);
+    } else {
+      // e.g. an owner replying from their cell phone: keep it visible instead of dropping it.
+      crm.logEvent(null, "sms.unknown_sender", `${from}: ${text.slice(0, 300)}`);
     }
     return { kind: "unknown_sender", leadId: null, communicationId: null, classification: none };
   }

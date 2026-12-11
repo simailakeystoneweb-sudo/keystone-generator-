@@ -269,7 +269,7 @@ test("sendLeadSMS: rejects invalid numbers, opt-outs, do-not-contact, missing co
   await rejectsWith(sendLeadSMS({ leadId: noConsent.id, phone: "(512) 555-0133", ...msg }, w.smsDeps), "NO_SMS_CONSENT");
 
   const late = consented({ phone: "(512) 555-0144", email: "l@example.com" });
-  w.setClock(new Date("2026-10-07T22:30:00Z"));
+  w.setClock(new Date("2026-10-07T12:30:00Z")); // 8:30am Eastern but 5:30am Pacific: quiet for a US number with no address
   await rejectsWith(sendLeadSMS({ leadId: late.id, phone: "(512) 555-0144", ...msg }, w.smsDeps), "QUIET_HOURS");
   w.setClock(NOW);
 
@@ -363,6 +363,9 @@ test("incoming SMS: STOP keywords opt out permanently; START doesn't undo it; on
 test("incoming SMS: STOP from an unknown number suppresses it for any future lead", async () => {
   const w = world();
   assert.equal(handleIncomingSms({ From: "+15125550199", Body: "STOP", MessageSid: "SMu1" }, { crm: w.crm, classify: null }).kind, "unknown_sender");
+  assert.equal(handleIncomingSms({ From: "+15125550198", Body: "This is Joe from my cell, call me", MessageSid: "SMu2" }, { crm: w.crm, classify: null }).kind, "unknown_sender");
+  const logged = w.crm.db.prepare("SELECT detail FROM events WHERE type = 'sms.unknown_sender'").get() as { detail: string };
+  assert.match(logged.detail, /\+15125550198: This is Joe/);
   const later = w.addLead({ phone: "(512) 555-0199", email: "later@example.com" });
   w.crm.setContactPreferences(later.id, { smsConsent: true }, "test");
   await rejectsWith(sendLeadSMS({ leadId: later.id, phone: "(512) 555-0199", message: "Hi" }, w.smsDeps), "SUPPRESSED");
@@ -695,4 +698,52 @@ test("audit E2/E3: live email needs a postal address and a real APP_SECRET; dry 
   assert.equal(preview.ok, false);
   assert.match(preview.message, /APP_SECRET/);
   assert.equal(w2.resend.calls.length, 0);
+});
+
+// ---------------------------------------------------------------- audit batch 3 regressions
+
+test("audit T8: SMS quiet hours use the recipient's time zone, not the server's", async () => {
+  const { stateFromAddress, recipientTimezones } = await import("../src/services/sms/timezone.js");
+  const cfg = testConfig(); // TIMEZONE=UTC
+  cfg.rules.timezone = "America/New_York";
+  assert.equal(stateFromAddress("12345 Hamner Ave, Eastvale, CA 91752, USA"), "CA");
+  assert.equal(stateFromAddress("no state here"), null);
+  assert.deepEqual(recipientTimezones({ address: "1 Main St, Corona, CA 92880, USA", phone: "+19515550100" }, cfg), ["America/Los_Angeles"]);
+  assert.deepEqual(recipientTimezones({ address: null, phone: "+19515550100" }, cfg), ["America/New_York", "America/Los_Angeles"]);
+  assert.deepEqual(recipientTimezones({ address: null, phone: "+442079460958" }, cfg), ["America/New_York"]);
+
+  // 6:00am in California = 9:00am in New York. The old check (server TIMEZONE=New York) allowed this.
+  const w = world({ cfg, now: new Date("2026-10-07T13:00:00Z") });
+  const l = w.addLead();
+  w.crm.db.prepare("UPDATE leads SET address = ? WHERE id = ?").run("4545 Hamner Ave, Eastvale, CA 91752, USA", l.id);
+  w.crm.setContactPreferences(l.id, { smsConsent: true }, "test");
+  await assert.rejects(sendLeadSMS({ leadId: l.id, phone: l.phone!, message: "Hi" }, w.smsDeps), /quiet hours for this lead.*America\/Los_Angeles/);
+  w.setClock(new Date("2026-10-07T17:00:00Z")); // 10am in California
+  await sendLeadSMS({ leadId: l.id, phone: l.phone!, message: "Hi" }, w.smsDeps);
+  w.setClock(new Date("2026-10-08T04:30:00Z")); // 9:30pm in California
+  const l2 = w.addLead({ email: "x2@example.com" });
+  w.crm.db.prepare("UPDATE leads SET address = ? WHERE id = ?").run("1 Main St, Riverside, CA 92501, USA", l2.id);
+  w.crm.setContactPreferences(l2.id, { smsConsent: true }, "test");
+  await rejectsWith(sendLeadSMS({ leadId: l2.id, phone: l2.phone!, message: "Hi" }, w.smsDeps), "QUIET_HOURS");
+});
+
+test("audit T11: a burst of inbound texts triggers at most one Claude classification per 10 minutes", async () => {
+  const w = world();
+  const lead = w.addLead({ status: "sent" });
+  let calls = 0;
+  const classify = async () => (calls++, { classification: "QUESTION" as const, sentiment: "NEUTRAL" as const, recommendedAction: "Answer them", shouldPauseSequence: true });
+  let clock = NOW;
+  for (let i = 0; i < 4; i++) {
+    clock = new Date(clock.getTime() + 60_000);
+    const at = clock;
+    await handleIncomingSms({ From: lead.phone!, Body: `auto reply ${i}`, MessageSid: `SMburst${i}` }, { crm: w.crm, classify, now: () => at }).classification;
+  }
+  assert.equal(calls, 1);
+  assert.equal(w.crm.communicationsForLead(lead.id).length, 4, "every message is still recorded");
+  const later = new Date(clock.getTime() + 11 * 60_000);
+  await handleIncomingSms({ From: lead.phone!, Body: "real follow-up question", MessageSid: "SMburst9" }, { crm: w.crm, classify, now: () => later }).classification;
+  assert.equal(calls, 2);
+  // An opt-out in the burst is still honoured immediately.
+  await handleIncomingSms({ From: lead.phone!, Body: "STOP", MessageSid: "SMburst10" }, { crm: w.crm, classify, now: () => later }).classification;
+  assert.equal(w.crm.getLead(lead.id)!.smsOptOut, true);
 });
