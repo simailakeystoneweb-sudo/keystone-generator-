@@ -7,7 +7,7 @@ import type { Pipeline } from "../pipeline.js";
 import type { ClaudeService } from "../ai/claude.js";
 import { createAiRouter } from "./aiRoutes.js";
 import { createSendRouter } from "./sendRoutes.js";
-import { requireToken } from "./security.js";
+import { apiGuard, requireToken } from "./security.js";
 import { verifyResendWebhook } from "../channels/email.js";
 import { handleResendEvent } from "../services/email/resend.js";
 import { handleTwilioStatus, validateTwilioWebhook } from "../services/sms/twilio.js";
@@ -108,19 +108,30 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
 
   // ---------- unsubscribe (public, token-signed; supports RFC 8058 one-click POST) ----------
 
-  const unsub = (req: Request, res: Response) => {
+  // GET only shows a confirmation button: email security scanners pre-fetch links, and a GET
+  // that unsubscribed would opt leads out without them ever clicking. The opt-out happens on POST
+  // (the button, or a mail client's RFC 8058 one-click request).
+  const page = (body: string) =>
+    `<!doctype html><meta name="viewport" content="width=device-width"><title>Unsubscribe</title>` +
+    `<body style="font-family:sans-serif;padding:40px;text-align:center;max-width:520px;margin:auto">${body}</body>`;
+  app.get("/unsubscribe/:id/:token", (req, res) => {
+    const id = Number(req.params.id);
+    const token = String(req.params.token);
+    if (!pipeline.verifyUnsubscribe(id, token)) return void res.status(400).type("html").send(page("<h2>Invalid unsubscribe link.</h2>"));
+    res.type("html").send(
+      page(
+        `<h2>Unsubscribe from ${cfg.sender.company.replace(/[<>&"]/g, "")} emails?</h2>` +
+          `<form method="post"><button style="font-size:16px;padding:10px 18px;cursor:pointer">Unsubscribe</button></form>`,
+      ),
+    );
+  });
+  app.post("/unsubscribe/:id/:token", express.urlencoded({ extended: false, limit: "4kb" }), (req, res) => {
     const ok = pipeline.unsubscribe(Number(req.params.id), String(req.params.token));
     res
       .status(ok ? 200 : 400)
       .type("html")
-      .send(
-        `<!doctype html><meta name="viewport" content="width=device-width"><body style="font-family:sans-serif;padding:40px;text-align:center">` +
-          (ok ? "<h2>You're unsubscribed.</h2><p>You won't receive any more emails from us.</p>" : "<h2>Invalid unsubscribe link.</h2>") +
-          `</body>`,
-      );
-  };
-  app.get("/unsubscribe/:id/:token", unsub);
-  app.post("/unsubscribe/:id/:token", unsub);
+      .send(page(ok ? "<h2>You're unsubscribed.</h2><p>You won't receive any more emails from us.</p>" : "<h2>Invalid unsubscribe link.</h2>"));
+  });
 
   // ---------- dashboard + API ----------
 
@@ -132,7 +143,7 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
   });
 
   const api = express.Router();
-  api.use(express.json({ limit: "256kb" }), requireToken(cfg));
+  api.use(apiGuard(cfg), express.json({ limit: "256kb" }), requireToken(cfg));
 
   api.get("/stats", (_req, res) => {
     res.json({ ...crm.stats(), dryRun: cfg.dryRun, approvalMode: cfg.rules.approvalMode, stages: [...PIPELINE, ...SIDE_STAGES] });
@@ -140,7 +151,8 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
 
   api.get("/leads", (req, res) => {
     const status = typeof req.query.status === "string" && req.query.status ? (req.query.status.split(",") as LeadStatus[]) : undefined;
-    const leads = crm.listLeads({ status, limit: Number(req.query.limit ?? 500) });
+    const limit = Math.min(Math.max(Math.trunc(Number(req.query.limit)) || 500, 1), 5000);
+    const leads = crm.listLeads({ status, limit });
     res.json(leads.map((l) => ({ ...l, draft: crm.latestDraft(l.id) })));
   });
 
@@ -171,7 +183,8 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
   api.post("/leads/:id/approve", wrap((req) => pipeline.approve(Number(req.params.id), req.body ?? {}, "dashboard")));
   api.post("/leads/:id/reject", wrap((req) => pipeline.reject(Number(req.params.id), req.body?.reason ?? "rejected", "dashboard")));
   api.post("/leads/:id/stage", wrap((req) => pipeline.markStage(Number(req.params.id), req.body.stage, req.body.note)));
-  api.post("/run", wrap((req) => pipeline.runAll({ send: req.body?.send !== false })));
+  // Finds, enriches and drafts. Sends only when explicitly asked ({"send": true}).
+  api.post("/run", wrap((req) => pipeline.runAll({ send: req.body?.send === true })));
   api.post("/send-due", wrap(() => pipeline.sendDue()));
 
   /** Save hand edits to the latest draft. Does not approve or send it. */
@@ -191,5 +204,13 @@ export function createApp(cfg: Config, pipeline: Pipeline, claude: ClaudeService
   api.use(createSendRouter(cfg, pipeline));
 
   app.use("/api", api);
+
+  // Last-resort error handler: a JSON message, never a stack trace.
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const e = err as { status?: number; statusCode?: number; type?: string; message?: string };
+    const status = e.status ?? e.statusCode ?? 500;
+    if (status >= 500) console.error("[server]", err);
+    res.status(status).json({ error: status >= 500 ? "internal error" : e.type === "entity.parse.failed" ? "invalid JSON" : e.message || "bad request" });
+  });
   return app;
 }

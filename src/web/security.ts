@@ -51,3 +51,50 @@ export function rateLimit(perMinute: number, what = "requests") {
     next();
   };
 }
+
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function hostnameOf(hostHeader: string | undefined): string {
+  if (!hostHeader) return "";
+  if (hostHeader.startsWith("[")) return hostHeader.slice(0, hostHeader.indexOf("]") + 1).toLowerCase();
+  return hostHeader.split(":")[0].toLowerCase();
+}
+
+/**
+ * Cross-site request forgery / DNS-rebinding / LAN exposure guard for the whole /api.
+ *
+ * - Without DASHBOARD_TOKEN the API has no auth, so it only answers requests addressed to
+ *   localhost from this machine. The Host check also blocks DNS rebinding and requests
+ *   arriving through a tunnel (ngrok, cloudflared), which would otherwise look local.
+ * - Every write must be JSON. A cross-site page can only send JSON after a CORS preflight,
+ *   which this server never approves, so a malicious site can't approve drafts or
+ *   trigger "Send due" through your browser.
+ * - Browser requests that say they come from another site (Origin / Sec-Fetch-Site) are refused.
+ */
+export function apiGuard(cfg: Config) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!cfg.dashboardToken) {
+      const ip = req.socket.remoteAddress ?? "";
+      const localSocket = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+      if (!localSocket || !LOCAL_HOSTNAMES.has(hostnameOf(req.headers.host))) {
+        return void res.status(403).json({ error: "Set DASHBOARD_TOKEN to use the API from anywhere but http://localhost on this machine." });
+      }
+    }
+    const site = req.header("sec-fetch-site");
+    if (site && site !== "same-origin" && site !== "none") return void res.status(403).json({ error: "cross-site request refused" });
+    const origin = req.header("origin");
+    if (origin) {
+      let originHost = "";
+      try {
+        originHost = new URL(origin).host.toLowerCase();
+      } catch {
+        /* "null" or garbage */
+      }
+      if (originHost !== (req.headers.host ?? "").toLowerCase()) return void res.status(403).json({ error: "cross-origin request refused" });
+    }
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !req.is("application/json")) {
+      return void res.status(415).json({ error: "send JSON (Content-Type: application/json)" });
+    }
+    next();
+  };
+}

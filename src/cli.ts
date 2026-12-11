@@ -142,9 +142,11 @@ async function main() {
       print(p.crm.stats());
       break;
     case "serve": {
+      const localOnly = ["127.0.0.1", "localhost", "::1"].includes(cfg.host);
+      if (!localOnly && !cfg.dashboardToken) throw new Error(`HOST=${cfg.host} exposes the dashboard to your network; set DASHBOARD_TOKEN first.`);
       const app = createApp(cfg, p, claude);
-      app.listen(cfg.port, () => {
-        print(`Dashboard: http://localhost:${cfg.port}  (public: ${cfg.publicBaseUrl})${cfg.dryRun ? "  [DRY RUN]" : ""}`);
+      app.listen(cfg.port, cfg.host, () => {
+        print(`Dashboard: http://localhost:${cfg.port} (listening on ${cfg.host})  (public: ${cfg.publicBaseUrl})${cfg.dryRun ? "  [DRY RUN]" : ""}`);
         print(claude ? `Claude: ${cfg.anthropicModel}` : "Claude: not configured (set ANTHROPIC_API_KEY) — AI buttons will be disabled.");
         if (!cfg.dryRun && !cfg.appSecretConfigured) print("Warning: APP_SECRET is not set (or too short) — live email is disabled until it is. Generate one with: openssl rand -hex 32");
         if (!cfg.dryRun && !cfg.sender.physicalAddress) print("Warning: SENDER_PHYSICAL_ADDRESS is empty — live email is disabled until it is set (CAN-SPAM).");

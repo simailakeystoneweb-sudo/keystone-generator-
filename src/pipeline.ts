@@ -424,10 +424,13 @@ export class Pipeline {
     return unsubscribeUrl(this.cfg, leadId);
   }
 
+  verifyUnsubscribe(leadId: number, token: string): boolean {
+    return Number.isInteger(leadId) && verifyUnsubscribeToken(this.cfg.appSecret, leadId, token) && Boolean(this.crm.getLead(leadId));
+  }
+
   /** Signed unsubscribe link: opts the lead out of email (permanently, until changed manually). */
   unsubscribe(leadId: number, token: string): boolean {
-    if (!verifyUnsubscribeToken(this.cfg.appSecret, leadId, token)) return false;
-    if (!this.crm.getLead(leadId)) return false;
+    if (!this.verifyUnsubscribe(leadId, token)) return false;
     this.crm.optOut(leadId, { email: true }, "unsubscribe link");
     return true;
   }

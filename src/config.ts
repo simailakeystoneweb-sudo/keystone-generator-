@@ -36,6 +36,8 @@ export interface Config {
   dbPath: string;
   publicBaseUrl: string;
   port: number;
+  /** Interface to listen on. Default 127.0.0.1; 0.0.0.0 (all interfaces) requires DASHBOARD_TOKEN. */
+  host: string;
   dashboardToken: string;
   /** Signs unsubscribe links. Random per process when APP_SECRET isn't set (dry runs only). */
   appSecret: string;
@@ -117,6 +119,7 @@ export function loadConfig(): Config {
     dbPath: str("DB_PATH", "keystone.db"),
     publicBaseUrl: str("PUBLIC_BASE_URL", "http://localhost:3000").replace(/\/$/, ""),
     port: num("PORT", 3000),
+    host: str("HOST", "127.0.0.1"),
     dashboardToken: str("DASHBOARD_TOKEN"),
     ...appSecretFromEnv(str("APP_SECRET")),
     trustProxy: bool("TRUST_PROXY", false),
