@@ -500,6 +500,30 @@ export class Pipeline {
       .map((lead) => ({ lead, draft: this.crm.latestDraft(lead.id) }));
   }
 
+  /**
+   * Send the stored, approved follow-up (rule 2: one per business, only once it's due and
+   * only if they haven't replied). Goes through the same checks as any other send.
+   */
+  async sendFollowUp(leadId: number, channel: Channel) {
+    const lead = this.mustLead(leadId);
+    const draft = this.crm.latestDraft(leadId);
+    if (!draft?.approved) throw new SendRejectedError("INVALID_INPUT", "Approve this lead's outreach (including the follow-up) first.");
+    const allow = outreachAllowance(this.crm, this.cfg, lead);
+    if (!allow.ok) throw new SendRejectedError("OUTREACH_LIMIT", allow.message);
+    if (allow.kind === "INITIAL") throw new SendRejectedError("INVALID_INPUT", "The first message hasn't been sent yet.");
+    if (allow.kind === "REPLY") throw new SendRejectedError("INVALID_INPUT", "They replied. Answer them directly instead of sending the follow-up.");
+    if (lead.followUpAt && new Date(lead.followUpAt) > this.now()) {
+      throw new SendRejectedError("INVALID_INPUT", `The follow-up isn't due until ${lead.followUpAt.slice(0, 10)}.`);
+    }
+    if (channel === "email") {
+      if (!lead.email || !draft.followUpEmailBody.trim()) throw new SendRejectedError("INVALID_INPUT", "No follow-up email drafted, or no email address.");
+      const subject = draft.followUpEmailSubject.trim() || `Re: ${draft.emailSubject}`;
+      return this.sendEmail({ leadId, email: lead.email, subject, body: draft.followUpEmailBody }, { idempotencyKey: `follow-up-email-${draft.id}`, draftId: draft.id });
+    }
+    if (!lead.phone || !draft.followUpSmsBody.trim()) throw new SendRejectedError("INVALID_INPUT", "No follow-up text drafted, or no phone number.");
+    return this.sendSms({ leadId, phone: lead.phone, message: draft.followUpSmsBody }, { idempotencyKey: `follow-up-sms-${draft.id}`, draftId: draft.id });
+  }
+
   /** Record a contact-form submission done after approval (or mark the lead "send by hand"). */
   recordForm(input: Parameters<typeof recordFormOutreach>[2]) {
     return recordFormOutreach(this.crm, this.cfg, input, this.now());

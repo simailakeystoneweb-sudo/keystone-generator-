@@ -141,7 +141,7 @@ export function createCampaignRouter(cfg: Config, pipeline: Pipeline, campaigns:
   r.post("/leads/:id/outreach", guard, aiLimit, handle(async (req) => pipeline.draftOutreach(leadId(req))));
 
   const FormBody = z.object({
-    outcome: z.enum(["SENT", "CAPTCHA", "NO_FORM"]),
+    outcome: z.enum(["SENT", "CAPTCHA", "NO_FORM", "NO_SOLICITATION"]),
     body: z.string().max(5000).optional(),
     formUrl: z.string().url().max(500).optional(),
     screenshotPath: z.string().max(500).optional(),

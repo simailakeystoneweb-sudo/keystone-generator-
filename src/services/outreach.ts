@@ -38,7 +38,7 @@ export function requireOutreachAllowance(crm: CRM, cfg: Pick<Config, "outreach">
   return a.kind;
 }
 
-export type FormOutcome = "SENT" | "CAPTCHA" | "NO_FORM";
+export type FormOutcome = "SENT" | "CAPTCHA" | "NO_FORM" | "NO_SOLICITATION";
 
 /**
  * Record a contact-form outreach that was submitted (by you, or by Claude Code following
@@ -53,6 +53,12 @@ export function recordFormOutreach(
   const lead = crm.getLead(input.leadId);
   if (!lead) throw new SendRejectedError("LEAD_NOT_FOUND", `Lead ${input.leadId} not found.`);
 
+  if (input.outcome === "NO_SOLICITATION") {
+    // Rule 3: found on their contact page. Never contact them, on any channel.
+    crm.updateLead(lead.id, { noSolicitation: true, sendByHand: false, ...(input.formUrl ? { contactFormUrl: input.formUrl } : {}) });
+    crm.setStatus(lead.id, "skipped", `website says no solicitation${input.note ? `: ${input.note}` : ""}`, { force: true });
+    return { lead: crm.getLead(lead.id)!, communication: null };
+  }
   if (input.outcome !== "SENT") {
     crm.updateLead(lead.id, { sendByHand: true, ...(input.outcome === "CAPTCHA" ? { contactFormCaptcha: true } : {}), ...(input.formUrl ? { contactFormUrl: input.formUrl } : {}) });
     crm.logEvent(lead.id, "form.send_by_hand", input.outcome === "CAPTCHA" ? "contact form has a CAPTCHA — not automated" : `no contact form${input.note ? `: ${input.note}` : ""}`);

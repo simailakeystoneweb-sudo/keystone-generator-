@@ -234,6 +234,7 @@
         <button class="primary" data-form="SENT">Record as submitted</button>
         <button data-form="CAPTCHA">Form has a CAPTCHA</button>
         <button data-form="NO_FORM">No contact form</button>
+        <button data-form="NO_SOLICITATION" class="bad" title="Their site says no solicitation: never contact them">Says no solicitation</button>
       </div>
       <p class="small muted">Recording needs approved messages and counts as your first message. A CAPTCHA is never bypassed: the lead is marked "send by hand".</p>
     </section>
@@ -421,7 +422,7 @@ function renderApproval() {
   if (lead.noSolicitation) notes.push("This business asks not to be solicited. Don't contact them.");
   else if (lead.previewStatus !== "DEPLOYED") notes.push("Build and deploy the preview first, then click <b>Write outreach</b>.");
   else if (!d) notes.push("Click <b>Write outreach</b> to draft the email, text, contact-form note, follow-ups and call points.");
-  if (!a.ok && a.reason) notes.push(esc(a.reason));
+  if (!a.ok && a.message) notes.push(esc(a.message));
   if (lead.outreachStatus) notes.push(`Status: <b>${esc(lead.outreachStatus)}</b>`);
   $("#approvalNote").innerHTML = notes.join(" ");
   $("#btnApprove").disabled = !d || d.approved || lead.noSolicitation;
@@ -633,6 +634,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-form]");
   if (!b) return;
   const outcome = b.dataset.form, formUrl = $("#formUrl").value.trim();
+  if (outcome === "NO_SOLICITATION" && !confirm("Mark this business as \"no solicitation\"? It will never be contacted.")) return;
   if (outcome === "SENT") {
     if (!lead.draft?.approved) return toast("Approve the messages first.", "error");
     if (!confirm("Record that the approved contact-form note was submitted on their website? This counts as your first message.")) return;
@@ -641,7 +643,7 @@ document.addEventListener("click", async (e) => {
   try {
     if (outcome === "SENT") await saveAll();
     await post(`/leads/${leadId}/form`, { outcome, body: outcome === "SENT" ? $("#formBody").value : undefined, formUrl: /^https?:\/\//i.test(formUrl) ? formUrl : undefined });
-    toast(outcome === "SENT" ? "Recorded. Follow-up scheduled." : "Marked send by hand", "success"); await reloadSide();
+    toast(outcome === "SENT" ? "Recorded. Follow-up scheduled." : outcome === "NO_SOLICITATION" ? "Marked no solicitation: skipped for good" : "Marked send by hand", "success"); await reloadSide();
   } catch (err) { toast("Error: " + err.message, "error"); } finally { b.disabled = false; }
 });
 
@@ -710,7 +712,7 @@ async function openSend(kind, source = "first") {
   const matchesApproved = Boolean(lead.draft?.approved) && (kind === "email" ? draftText[0]?.trim() === subject && draftText[1]?.trim() === body : draftText[0]?.trim() === message);
   const banners =
     (preview.ok ? "" : `<div class="banner bad"><b>Can't send:</b> ${esc(preview.message)}</div>`) +
-    (!allow.ok ? `<div class="banner bad"><b>Limit reached:</b> ${esc(allow.reason || "one message and one follow-up per business.")}</div>` :
+    (!allow.ok ? `<div class="banner bad"><b>Limit reached:</b> ${esc(allow.message || "one message and one follow-up per business.")}</div>` :
       `<div class="banner">${allow.kind === "INITIAL" ? "This is your first message to this business." : allow.kind === "FOLLOW_UP" ? "This is your one follow-up. No more cold messages after it." : "They replied, so this is a reply in your conversation."}</div>`) +
     (allow.ok && allow.kind !== "REPLY" && !matchesApproved ? `<div class="banner warn">This exact text isn't approved yet. Clicking send approves it as shown.</div>` : "") +
     (preview.dryRun ? `<div class="banner warn">DRY_RUN is on: this will be logged and recorded, but not delivered.</div>` : "");

@@ -253,3 +253,36 @@ test("API: editing approved messages needs approving again; lead API reports out
     await new Promise((r) => server.close(r));
   }
 });
+
+test("sendFollowUp: approved stored follow-up, only after the first message, only once due, only once", async () => {
+  const w = world();
+  const draft = w.crm.saveDraft(w.leadId, {
+    emailSubject: "A new site for Garcia", emailBody: `First ${PREVIEW}`, smsBody: "", reasoning: "",
+    followUpEmailSubject: "", followUpEmailBody: `Checking you saw it ${PREVIEW}`, followUpSmsBody: "",
+  });
+  await assert.rejects(w.pipeline.sendFollowUp(w.leadId, "email"), /Approve this lead's outreach/);
+  w.crm.decideDraft(draft.id, true, "test");
+  await assert.rejects(w.pipeline.sendFollowUp(w.leadId, "email"), /first message hasn't been sent/);
+  await w.pipeline.sendEmail({ leadId: w.leadId, email: "maria@garcia-hvac.com", subject: draft.emailSubject, body: draft.emailBody });
+  await assert.rejects(w.pipeline.sendFollowUp(w.leadId, "email"), /isn't due until/);
+  await assert.rejects(w.pipeline.sendFollowUp(w.leadId, "sms"), /isn't due until/);
+  w.setClock(new Date(NOW.getTime() + 7 * 86_400_000));
+  await assert.rejects(w.pipeline.sendFollowUp(w.leadId, "sms"), /No follow-up text drafted/);
+  const r = await w.pipeline.sendFollowUp(w.leadId, "email");
+  assert.equal(r.communication.kind, "FOLLOW_UP");
+  assert.equal(r.communication.subject, "Re: A new site for Garcia");
+  assert.match(r.communication.body, /Checking you saw it/);
+  await assert.rejects(w.pipeline.sendFollowUp(w.leadId, "email"), (e: unknown) => e instanceof SendRejectedError && e.code === "OUTREACH_LIMIT");
+  assert.equal(w.email.sent.length, 2);
+});
+
+test("contact page says no solicitation: lead is skipped and can never be contacted", async () => {
+  const w = world();
+  w.crm.updateLead(w.leadId, { previewUrl: PREVIEW, previewStatus: "DEPLOYED" });
+  const { lead } = w.pipeline.recordForm({ leadId: w.leadId, outcome: "NO_SOLICITATION", formUrl: "http://garcia-hvac.com/contact", note: "No solicitors please" });
+  assert.equal(lead.noSolicitation, true);
+  assert.equal(lead.status, "skipped");
+  assert.equal(outreachAllowance(w.crm, w.cfg, lead).ok, false);
+  await assert.rejects(w.pipeline.draftOutreach(w.leadId), /no solicitation/);
+  await assert.rejects(w.pipeline.sendEmail({ leadId: w.leadId, email: "maria@garcia-hvac.com", subject: "Hi", body: "Hello" }), (e: unknown) => e instanceof SendRejectedError && e.code === "OUTREACH_LIMIT");
+});

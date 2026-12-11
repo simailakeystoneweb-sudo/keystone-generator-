@@ -32,7 +32,7 @@ Usage: keystone <command> [options]
   send [--id N]                                       Send everything approved & due (respecting rules)
   campaign [--city "Eastvale, CA"] [--radius 25] [--areas "Corona,Norco"] [--industries hvac,plumbing] [--target 20] [--max-searches 60] [--max-cost 15]
                                                       Find, filter and score businesses (Google Places, 100-point score)
-  run [--industry X --city Y] [--no-send]             Run every stage end to end
+  run [--industry X --city Y] [--send]                Find, enrich, draft (sends approved messages only with --send)
   stage --id N --to <interested|booked|closed|lost>   Move a lead manually
   leads [--status S]                                  List leads
   preview --id N                                      Build the preview website (data/sites/<slug>) + screenshots
@@ -40,7 +40,9 @@ Usage: keystone <command> [options]
   outreach --id N                                     Draft email, SMS, contact-form note, follow-ups, call script (unapproved)
   follow-ups                                          Leads past their follow-up date with no reply, with follow-up drafts
   form-sent --id N [--url U] [--screenshot path]      Record an approved contact-form submission
-  form-blocked --id N --reason captcha|no-form        Mark a lead "send by hand"
+  form-blocked --id N --reason captcha|no-form|no-solicitation
+                                                      CAPTCHA / no form: "send by hand"; no-solicitation: never contact
+  send-follow-up --id N [--channel email|sms]         Send the approved follow-up once it's due (one per business)
   export                                              Write data/leads.csv
   stats                                               Pipeline counts
   serve [--send-every 15]                             Dashboard + webhooks (+ send due messages every N minutes)
@@ -117,6 +119,7 @@ async function main() {
       note: { type: "string" },
       "sms-consent": { type: "boolean" },
       "no-send": { type: "boolean" },
+      send: { type: "boolean" },
       "send-every": { type: "string" },
       radius: { type: "string" },
       areas: { type: "string" },
@@ -126,6 +129,7 @@ async function main() {
       "max-cost": { type: "string" },
       name: { type: "string" },
       url: { type: "string" },
+      channel: { type: "string" },
       screenshot: { type: "string" },
     },
   });
@@ -179,6 +183,13 @@ async function main() {
       if (!id) throw new Error("--id is required");
       print(`#${id} → ${p.reject(id, values.reason ?? "rejected", "cli").status}`);
       break;
+    case "send-follow-up": {
+      if (!id) throw new Error("--id is required");
+      const channel = values.channel === "sms" ? "sms" : "email";
+      const r = await p.sendFollowUp(id, channel);
+      print(r.dryRun ? `Dry run: follow-up ${channel} recorded, not delivered.` : r.duplicate ? "Already sent." : `Follow-up ${channel} sent to ${r.communication.recipient}.`);
+      break;
+    }
     case "send": {
       if (id) print({ email: (await p.trySend(id, "email")) ?? "sent", sms: (await p.trySend(id, "sms")) ?? "sent" });
       else print(await p.sendDue());
@@ -188,7 +199,8 @@ async function main() {
       print(
         await p.runAll({
           query: values.industry && values.city ? { industry: values.industry, city: values.city, limit: Number(values.limit ?? 20) } : undefined,
-          send: !values["no-send"],
+          // Sending is opt-in: only approved messages, and only with --send.
+          send: values.send === true && !values["no-send"],
         }),
       );
       break;
@@ -260,9 +272,9 @@ async function main() {
     }
     case "form-blocked": {
       if (!id) throw new Error("--id is required");
-      const outcome = values.reason === "captcha" ? "CAPTCHA" : "NO_FORM";
+      const outcome = values.reason === "captcha" ? "CAPTCHA" : values.reason === "no-solicitation" ? "NO_SOLICITATION" : "NO_FORM";
       p.recordForm({ leadId: id, outcome, formUrl: values.url, note: values.note });
-      print(`#${id} marked "send by hand" (${outcome === "CAPTCHA" ? "CAPTCHA" : "no contact form"})`);
+      print(outcome === "NO_SOLICITATION" ? `#${id} marked "no solicitation": skipped, never contacted` : `#${id} marked "send by hand" (${outcome === "CAPTCHA" ? "CAPTCHA" : "no contact form"})`);
       break;
     }
     case "export": {
